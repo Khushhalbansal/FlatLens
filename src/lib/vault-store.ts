@@ -359,13 +359,33 @@ export async function findMatchingSociety(
   );
   if (exact) return exact;
 
+  const ignoredLocalityTokens = new Set([
+    "road",
+    "street",
+    "west",
+    "east",
+    "north",
+    "south",
+    "phase",
+    "sector",
+    "nagar",
+    "layout",
+    "colony",
+    "mumbai",
+    "delhi",
+    "bengaluru",
+    "hyderabad",
+    "pune",
+    "extension",
+  ]);
+
   const localityMatch = list.find(
     (s) =>
       s.city === city &&
       s.locality
         .toLowerCase()
         .split(/[/,\s]+/)
-        .filter((w) => w.length > 3)
+        .filter((w) => w.length > 4 && !ignoredLocalityTokens.has(w))
         .some((w) => q.includes(w))
   );
   return localityMatch ?? null;
