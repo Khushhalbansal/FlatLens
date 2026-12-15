@@ -224,12 +224,17 @@ export function analyzeBrokerClickbaitAndCosts(
   }
   societyHealth = Math.max(15, Math.min(98, societyHealth));
 
-  const truthScore = Math.round(
+  let truthScore = Math.round(
     commuteHonesty * 0.25 +
       environmentalSafety * 0.25 +
       priceTransparency * 0.25 +
       societyHealth * 0.25
   );
+
+  // Hard cap score when explicit scam-bait signals are detected
+  if (flags.some((f) => f.id === "advance-scam-bait")) {
+    truthScore = Math.min(truthScore, 42);
+  }
 
   const riskTier: RiskTier =
     truthScore >= 76 ? "LOW RISK" : truthScore >= 55 ? "MODERATE RISK" : "HIGH RISK";

@@ -42,9 +42,19 @@ export default function LeaseScannerView() {
   };
 
   const handleCopyClause = async (id: string, clause: string) => {
-    await navigator.clipboard.writeText(clause);
+    try {
+      await navigator.clipboard.writeText(clause);
+    } catch {
+      // Fallback for restricted clipboard permissions
+      const ta = document.createElement("textarea");
+      ta.value = clause;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
     setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+    setTimeout(() => setCopiedId(null), 2400);
   };
 
   return (

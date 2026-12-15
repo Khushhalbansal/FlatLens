@@ -143,13 +143,13 @@ function FlatLensWorkspaceInner() {
       <header className="sticky top-0 w-full z-40 bg-white border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           {/* Left: Brand + City Selector */}
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
               onClick={() => setActiveTab("single")}
-              className="flex items-center gap-2.5 text-left"
+              className="flex items-center gap-2 text-left whitespace-nowrap"
             >
-              <div className="w-8 h-8 rounded-lg bg-slate-900 flex items-center justify-center text-white">
+              <div className="w-8 h-8 rounded-lg bg-slate-900 flex items-center justify-center text-white shrink-0">
                 <svg
                   className="w-5 h-5"
                   fill="none"
@@ -166,8 +166,8 @@ function FlatLensWorkspaceInner() {
                 <span className="font-display text-lg font-bold text-slate-900 tracking-tight block leading-none">
                   FlatLens
                 </span>
-                <span className="font-mono-num text-[9px] text-slate-500 uppercase tracking-wider">
-                  REAL ESTATE TRUTH LAYER
+                <span className="font-mono-num text-[9px] text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                  TRUTH LAYER
                 </span>
               </div>
             </button>
@@ -206,7 +206,7 @@ function FlatLensWorkspaceInner() {
           </div>
 
           {/* Center: Mode Tabs (Desktop) */}
-          <nav className="hidden lg:flex items-center gap-6 h-full">
+          <nav className="hidden lg:flex items-center gap-4 xl:gap-5 h-full">
             {navTabs.map((tab) => {
               const active = activeTab === tab.id;
               return (
@@ -214,7 +214,7 @@ function FlatLensWorkspaceInner() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`h-full flex items-center border-b-2 font-mono-num text-xs transition-colors ${
+                  className={`h-full flex items-center border-b-2 font-mono-num text-xs whitespace-nowrap transition-colors ${
                     active
                       ? "border-emerald-600 text-emerald-700 font-semibold"
                       : "border-transparent text-slate-600 hover:text-slate-900"
@@ -227,13 +227,13 @@ function FlatLensWorkspaceInner() {
           </nav>
 
           {/* Right: Saved + Clerk Auth */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
             <Suspense fallback={<div className="w-20 h-8 bg-slate-100 rounded-lg" />}>
               <Show when="signed-in">
                 <button
                   type="button"
                   onClick={openSavedDrawer}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-mono-num text-xs text-slate-700 inline-flex items-center gap-1.5"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-mono-num text-xs text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Bookmark className="w-3.5 h-3.5 text-emerald-600" />
                   <span className="hidden sm:inline">Saved</span>
@@ -244,7 +244,7 @@ function FlatLensWorkspaceInner() {
                 <SignInButton mode="modal">
                   <button
                     type="button"
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-mono-num text-xs text-slate-800"
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-mono-num text-xs text-slate-800 whitespace-nowrap"
                   >
                     Sign In
                   </button>
@@ -252,7 +252,7 @@ function FlatLensWorkspaceInner() {
                 <SignUpButton mode="modal">
                   <button
                     type="button"
-                    className="hidden sm:inline-flex px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 font-mono-num text-xs text-white"
+                    className="hidden sm:inline-flex px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 font-mono-num text-xs text-white whitespace-nowrap"
                   >
                     Get Free Account
                   </button>

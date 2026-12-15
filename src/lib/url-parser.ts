@@ -82,40 +82,47 @@ function extractMoneySignals(text: string): {
   const bhkMatch = text.match(/\b([1-5]\s*(?:\.\d)?\s*bhk|1\s*rk|studio)\b/i);
   const bhk = bhkMatch ? bhkMatch[1].toUpperCase().replace(/\s+/g, " ") : undefined;
 
+  // Track matched spans so deposit/maintenance numbers aren't double-counted as rent
+  let working = text;
+
   let maintenance: number | undefined;
-  const maintMatch = text.match(
-    /(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\s*[:=-]?\s*(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l)?/i
+  const preMaint = working.match(
+    /(?:\+\s*)?(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l)?\s*(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\b/i
   );
+  const postMaint = !preMaint
+    ? working.match(
+        /\b(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\s*[:=-]\s*(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l)?/i
+      )
+    : null;
+  const maintMatch = preMaint || postMaint;
   if (maintMatch) {
     maintenance = parseIndianMoney(maintMatch[1], maintMatch[2]);
-  } else {
-    const plusMaint = text.match(
-      /\+\s*(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k)?\s*(?:maint|maintenance|m)\b/i
-    );
-    if (plusMaint) maintenance = parseIndianMoney(plusMaint[1], plusMaint[2]);
+    working = working.replace(maintMatch[0], " ");
   }
 
   let deposit: number | undefined;
-  const depMatch = text.match(
-    /(?:dep(?:osit)?|security)\s*[:=-]?\s*(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l|cr)?/i
+  const preDep = working.match(
+    /(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l|cr)?\s*(?:dep(?:osit)?|security)\b/i
   );
+  const postDep = !preDep
+    ? working.match(
+        /\b(?:dep(?:osit)?|security)\s*[:=-]?\s*(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l|cr)?/i
+      )
+    : null;
+  const depMatch = preDep || postDep;
   if (depMatch) {
     deposit = parseIndianMoney(depMatch[1], depMatch[2]);
-  } else {
-    const postDep = text.match(
-      /(\d[\d,.]*)\s*(k|lakh|lakhs|l)\s*(?:dep(?:osit)?|security)/i
-    );
-    if (postDep) deposit = parseIndianMoney(postDep[1], postDep[2]);
+    working = working.replace(depMatch[0], " ");
   }
 
   let rent: number | undefined;
-  const explicitRent = text.match(
-    /(?:rent|price|asking|₹|rs\.?)\s*[:=-]?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l)?/i
+  const explicitRent = working.match(
+    /(?:\b(?:rent|price|asking)\b\s*[:=-]?\s*(?:₹|rs\.?|inr)?|(?:₹|rs\.?)\s*)(\d[\d,.]*)\s*(k|lakh|lakhs|l)?/i
   );
   if (explicitRent) {
     rent = parseIndianMoney(explicitRent[1], explicitRent[2]);
   } else {
-    const kMatch = text.match(/\b(\d{2,3}(?:\.\d+)?)\s*k\b/i);
+    const kMatch = working.match(/\b(\d{2,3}(?:\.\d+)?)\s*k\b/i);
     if (kMatch) rent = parseIndianMoney(kMatch[1], "k");
   }
 
@@ -146,13 +153,14 @@ function cleanSlugTitle(urlObj: URL): { title: string; localityHint: string } {
     .join(" ")
     .replace(/[-_]+/g, " ")
     .replace(/\b(spid|zid|pid|nb|property|for|rent|sale|in|bhk|flat|apartment)\b/gi, " ")
-    .replace(/\b[a-z0-9]{10,}\b/gi, " ")
+    // Strip alphanumeric/hex listing IDs (tokens with digits), preserving alphabetic locality names
+    .replace(/\b(?=[a-z0-9]*\d)[a-z0-9]{6,}\b/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
 
   const words = pathParts
     .split(" ")
-    .filter((w) => w.length > 1 && !/^\d{5,}$/.test(w))
+    .filter((w) => w.length > 1 && !/^\d+$/.test(w))
     .slice(0, 10);
 
   const formatted = words
@@ -296,11 +304,14 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
   const cleanPlainTitle = originalUrl
     ? urlDerivedTitle || "Audited Property Listing"
     : raw
+        .replace(/(?:\+\s*)?(?:₹|rs\.?|inr)?\s*\d[\d,.]*\s*(?:k|lakh|lakhs|l|cr)?\s*(?:maint(?:enance)?|dep(?:osit)?|security)\b/gi, "")
+        .replace(/\b(?:dep(?:osit)?|maint(?:enance)?)\s*[:=-]?\s*(?:₹|rs\.?|inr)?\s*[\d.,]+\s*(?:k|l|lakhs?|cr)?\b/gi, "")
         .replace(/(?:₹|rs\.?|inr)\s*\d[\d,.]*\s*(?:k|lakh|lakhs|l)?/gi, "")
-        .replace(/\b\d{2,3}\s*k\b/gi, "")
-        .replace(/\b(?:dep(?:osit)?|maint(?:enance)?)\s*[:=-]?\s*[\d.,]+\s*(?:k|l|lakhs?)?\b/gi, "")
+        .replace(/\b\d{1,3}(?:\.\d+)?\s*k\b/gi, "")
+        .replace(/\b\d{1,2}\s*min(?:s|utes?)?\s*(?:walk|away|from|to)?\s*(?:metro|station|it\s*park|tech\s*park)\b/gi, "")
+        .replace(/\b(?:no\s*brokerage|zero\s*brokerage|token\s*advance|urgent|nri\s*owner\s*shifting|transfer\s*\d+)\b/gi, "")
+        .replace(/[+—|,-]+\s*$/g, "")
         .replace(/\s{2,}/g, " ")
-        .replace(/[,+\-|]+$/, "")
         .trim() || raw;
 
   const advertisedRent =

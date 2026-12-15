@@ -52,15 +52,18 @@ export default function RentersVaultView({ city }: RentersVaultViewProps) {
 
   useEffect(() => {
     let active = true;
-    fetchVaultData(filterCity, query)
-      .then((rows) => {
-        if (active) setSocieties(rows);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const timer = window.setTimeout(() => {
+      fetchVaultData(filterCity, query)
+        .then((rows) => {
+          if (active) setSocieties(rows);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }, 240);
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
   }, [filterCity, query, fetchVaultData]);
 

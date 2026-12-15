@@ -11,28 +11,60 @@ const CITY_ANCHORS: Record<CityName, { lat: number; lng: number }> = {
 // Known locality & tech-park fallback coordinates when Nominatim rate-limits or query is noisy
 const KNOWN_HUBS: Array<{ pattern: RegExp; lat: number; lng: number; label: string }> = [
   { pattern: /prestige shantiniketan|hoodi/i, lat: 12.9901, lng: 77.7279, label: "Prestige Shantiniketan, Whitefield" },
+  { pattern: /brigade metropolis|mahadevapura|garudacharpalya/i, lat: 12.9912, lng: 77.6987, label: "Brigade Metropolis, Mahadevapura" },
+  { pattern: /sobha dream acres|panathur|varthur|balagere/i, lat: 12.9389, lng: 77.7052, label: "Panathur / Varthur, Bengaluru" },
+  { pattern: /prestige lakeside habitat/i, lat: 12.9435, lng: 77.7438, label: "Prestige Lakeside Habitat, Varthur" },
+  { pattern: /godrej air/i, lat: 12.9918, lng: 77.7161, label: "Godrej Air, Hoodi" },
   { pattern: /whitefield|itpl/i, lat: 12.9698, lng: 77.75, label: "Whitefield, Bengaluru" },
   { pattern: /bagmane tech park|cv raman nagar/i, lat: 12.9795, lng: 77.6606, label: "Bagmane Tech Park, CV Raman Nagar" },
+  { pattern: /embassy golflinks|domlur/i, lat: 12.9507, lng: 77.6435, label: "Embassy GolfLinks, Domlur" },
   { pattern: /indiranagar|100 feet road/i, lat: 12.9784, lng: 77.6408, label: "Indiranagar, Bengaluru" },
   { pattern: /koramangala/i, lat: 12.9352, lng: 77.6245, label: "Koramangala, Bengaluru" },
   { pattern: /bellandur|ecospace|ecoworld/i, lat: 12.9279, lng: 77.6762, label: "Bellandur / ORR, Bengaluru" },
   { pattern: /hsr layout|hsr/i, lat: 12.9121, lng: 77.6446, label: "HSR Layout, Bengaluru" },
   { pattern: /marathahalli/i, lat: 12.9592, lng: 77.6974, label: "Marathahalli, Bengaluru" },
-  { pattern: /panathur|varthur|balagere/i, lat: 12.9389, lng: 77.7052, label: "Panathur / Varthur, Bengaluru" },
   { pattern: /manyata|hebbal/i, lat: 13.0458, lng: 77.6203, label: "Manyata / Hebbal, Bengaluru" },
   { pattern: /electronic city/i, lat: 12.8452, lng: 77.6602, label: "Electronic City, Bengaluru" },
   { pattern: /powai|hiranandani/i, lat: 19.1176, lng: 72.906, label: "Powai, Mumbai" },
+  { pattern: /lodha amara|kolshet/i, lat: 19.2317, lng: 72.9896, label: "Lodha Amara, Thane" },
   { pattern: /bandra|bkc/i, lat: 19.0607, lng: 72.8634, label: "Bandra / BKC, Mumbai" },
   { pattern: /andheri/i, lat: 19.1136, lng: 72.8697, label: "Andheri, Mumbai" },
   { pattern: /lower parel|worli/i, lat: 18.9977, lng: 72.8376, label: "Lower Parel, Mumbai" },
+  { pattern: /dlf capital greens|moti nagar/i, lat: 28.6591, lng: 77.1489, label: "DLF Capital Greens, Moti Nagar" },
+  { pattern: /connaught place/i, lat: 28.6315, lng: 77.2167, label: "Connaught Place, New Delhi" },
   { pattern: /cyber hub|cyber city|dlf phase/i, lat: 28.495, lng: 77.0895, label: "DLF Cyber City, Gurugram" },
   { pattern: /sohna road|sector 49|gurugram/i, lat: 28.4189, lng: 77.0438, label: "Gurugram" },
-  { pattern: /noida sector 62|noida/i, lat: 28.6279, lng: 77.3649, label: "Noida" },
-  { pattern: /gachibowli|financial district/i, lat: 17.4401, lng: 78.3489, label: "Gachibowli, Hyderabad" },
-  { pattern: /hitec|madhapur|kondapur/i, lat: 17.4435, lng: 78.3772, label: "HITEC City, Hyderabad" },
-  { pattern: /hinjewadi/i, lat: 18.5913, lng: 73.7389, label: "Hinjewadi, Pune" },
-  { pattern: /kharadi|eon it park/i, lat: 18.5538, lng: 73.9477, label: "Kharadi, Pune" },
+  { pattern: /noida|indirapuram/i, lat: 28.6279, lng: 77.3649, label: "Noida / Indirapuram" },
+  { pattern: /my home bhooja|raidurg/i, lat: 17.4342, lng: 78.3749, label: "My Home Bhooja, Raidurg" },
+  { pattern: /prestige high fields|nanakramguda|financial district|gachibowli/i, lat: 17.4203, lng: 78.3422, label: "Financial District / Gachibowli, Hyderabad" },
+  { pattern: /aparna sarovar|nallagandla/i, lat: 17.4666, lng: 78.3081, label: "Nallagandla, Hyderabad" },
+  { pattern: /rainbow vistas|kukatpally/i, lat: 17.4799, lng: 78.3991, label: "Kukatpally, Hyderabad" },
+  { pattern: /hitec|madhapur|mindspace|kondapur/i, lat: 17.4435, lng: 78.3772, label: "HITEC City, Hyderabad" },
+  { pattern: /blue ridge|hinjewadi/i, lat: 18.5793, lng: 73.7389, label: "Hinjewadi, Pune" },
+  { pattern: /amanora|magarpatta|hadapsar/i, lat: 18.5196, lng: 73.9383, label: "Hadapsar / Magarpatta, Pune" },
+  { pattern: /kharadi|gera world|eon it park/i, lat: 18.5538, lng: 73.9477, label: "Kharadi, Pune" },
   { pattern: /wakad|baner/i, lat: 18.5987, lng: 73.7688, label: "Wakad / Baner, Pune" },
+];
+
+// Regional verified transit & hospital fallback anchors when Overpass times out on busy Indian tiles
+const REGIONAL_POIS: NearbyPOI[] = [
+  { id: "fb-hoodi-m", name: "Hoodi Metro Station", category: "metro", distanceMeters: 0, lat: 12.9889, lng: 77.7114 },
+  { id: "fb-garuda-m", name: "Garudacharpalya Metro", category: "metro", distanceMeters: 0, lat: 12.9935, lng: 77.7037 },
+  { id: "fb-kadugodi-m", name: "Whitefield (Kadugodi) Metro", category: "metro", distanceMeters: 0, lat: 12.9958, lng: 77.7574 },
+  { id: "fb-indira-m", name: "Indiranagar Metro Station", category: "metro", distanceMeters: 0, lat: 12.9783, lng: 77.6407 },
+  { id: "fb-manipal-wf", name: "Manipal Hospital Whitefield", category: "hospital", distanceMeters: 0, lat: 12.9847, lng: 77.7289 },
+  { id: "fb-manipal-or", name: "Manipal Hospital Old Airport Rd", category: "hospital", distanceMeters: 0, lat: 12.9585, lng: 77.6491 },
+  { id: "fb-sakra", name: "Sakra World Hospital", category: "hospital", distanceMeters: 0, lat: 12.9277, lng: 77.6801 },
+  { id: "fb-hiranandani-h", name: "Dr. L H Hiranandani Hospital", category: "hospital", distanceMeters: 0, lat: 19.1207, lng: 72.9173 },
+  { id: "fb-sevenhills-h", name: "SevenHills Hospital Andheri", category: "hospital", distanceMeters: 0, lat: 19.1181, lng: 72.8781 },
+  { id: "fb-sakinaka-m", name: "Saki Naka Metro Station", category: "metro", distanceMeters: 0, lat: 19.1038, lng: 72.8879 },
+  { id: "fb-moti-m", name: "Moti Nagar Metro Station", category: "metro", distanceMeters: 0, lat: 28.6578, lng: 77.1425 },
+  { id: "fb-kirti-m", name: "Kirti Nagar Metro Station", category: "metro", distanceMeters: 0, lat: 28.6558, lng: 77.1506 },
+  { id: "fb-apollo-spec", name: "Apollo Spectra Karampura", category: "hospital", distanceMeters: 0, lat: 28.6604, lng: 77.1476 },
+  { id: "fb-raidurg-m", name: "Raidurg Metro Station", category: "metro", distanceMeters: 0, lat: 17.4422, lng: 78.3774 },
+  { id: "fb-hitec-m", name: "HITEC City Metro Station", category: "metro", distanceMeters: 0, lat: 17.4488, lng: 78.3832 },
+  { id: "fb-medicover-h", name: "Medicover Hospitals Madhapur", category: "hospital", distanceMeters: 0, lat: 17.4461, lng: 78.3816 },
+  { id: "fb-ruby-hinj", name: "Ruby Hall Clinic Hinjewadi", category: "hospital", distanceMeters: 0, lat: 18.5912, lng: 73.7448 },
 ];
 
 const PEAK_MULTIPLIERS: Record<CityName, number> = {
@@ -252,23 +284,24 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     .join(",");
   const elevUrl = `https://api.open-meteo.com/v1/elevation?latitude=${elevLats}&longitude=${elevLngs}`;
 
-  // 2. Live nearby Metro/Transit/Hospitals/Schools via OSM Overpass API (within 2.5km)
-  const overpassQuery = `[out:json][timeout:4];(node["station"="subway"](around:2500,${point.lat},${point.lng});node["railway"="station"](around:2500,${point.lat},${point.lng});node["amenity"="hospital"](around:2500,${point.lat},${point.lng});node["amenity"="school"](around:2000,${point.lat},${point.lng}););out body 25;`;
+  // 2. Live nearby Metro/Transit/Hospitals/Schools via OSM Overpass API (nodes + ways via out center)
+  const overpassQuery = `[out:json][timeout:3];(nwr["station"="subway"](around:2600,${point.lat},${point.lng});nwr["railway"="station"](around:2600,${point.lat},${point.lng});nwr["amenity"="hospital"](around:2800,${point.lat},${point.lng});nwr["amenity"="school"](around:2000,${point.lat},${point.lng}););out center 25;`;
   const overpassUrl = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(overpassQuery)}`;
 
   const [aqiData, elevData, osmData] = await Promise.all([
     fetchJsonWithTimeout<{
       current?: { us_aqi?: number; pm10?: number; pm2_5?: number };
-    }>(aqiUrl, 3800),
-    fetchJsonWithTimeout<{ elevation?: number[] }>(elevUrl, 3800),
+    }>(aqiUrl, 3400),
+    fetchJsonWithTimeout<{ elevation?: number[] }>(elevUrl, 3400),
     fetchJsonWithTimeout<{
       elements?: Array<{
         id: number;
-        lat: number;
-        lon: number;
+        lat?: number;
+        lon?: number;
+        center?: { lat: number; lon: number };
         tags?: { name?: string; station?: string; railway?: string; amenity?: string };
       }>;
-    }>(overpassUrl, 4500),
+    }>(overpassUrl, 3400),
   ]);
 
   const aqi =
@@ -309,8 +342,10 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
   const pois: NearbyPOI[] = [];
   if (osmData?.elements) {
     for (const el of osmData.elements) {
-      if (!el.lat || !el.lon) continue;
-      const distKm = haversineKm(point, { lat: el.lat, lng: el.lon, label: "" });
+      const lat = el.lat ?? el.center?.lat;
+      const lon = el.lon ?? el.center?.lon;
+      if (!lat || !lon) continue;
+      const distKm = haversineKm(point, { lat, lng: lon, label: "" });
       const distanceMeters = Math.round(distKm * 1000);
       let category: NearbyPOI["category"] | null = null;
       if (el.tags?.station === "subway" || el.tags?.railway === "station") {
@@ -326,9 +361,19 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
         name: el.tags?.name || (category === "metro" ? "Transit Station" : category === "hospital" ? "Hospital" : "School"),
         category,
         distanceMeters,
-        lat: el.lat,
-        lng: el.lon,
+        lat,
+        lng: lon,
       });
+    }
+  }
+
+  // Fallback regional POI lookup when Overpass times out or drops nodes
+  if (pois.length === 0) {
+    for (const fb of REGIONAL_POIS) {
+      const distMeters = Math.round(haversineKm(point, { lat: fb.lat, lng: fb.lng, label: "" }) * 1000);
+      if (distMeters <= 3200) {
+        pois.push({ ...fb, distanceMeters: distMeters });
+      }
     }
   }
 

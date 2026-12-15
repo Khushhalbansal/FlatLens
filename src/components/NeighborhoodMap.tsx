@@ -89,11 +89,10 @@ export default function NeighborhoodMap({
 
     const url =
       tileMode === "carto"
-        ? "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+        ? "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}"
         : "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
     const layer = L.tileLayer(url, {
-      subdomains: tileMode === "carto" ? "abcd" : "abc",
       maxZoom: 19,
     });
     layer.addTo(map);
@@ -255,7 +254,7 @@ export default function NeighborhoodMap({
         onClick={() => setTileMode((m) => (m === "osm" ? "carto" : "osm"))}
         className="absolute bottom-2 right-2 z-[400] px-2 py-1 rounded bg-white/95 border border-slate-300 font-mono-num text-[10px] text-slate-700 hover:bg-white shadow-xs"
       >
-        Map: {tileMode === "osm" ? "OSM Street" : "Carto Light"}
+        Map: {tileMode === "osm" ? "OSM Street" : "Minimal Gray"}
       </button>
     </div>
   );
