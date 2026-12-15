@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>FlatLens Extension</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, sans-serif;
+        width: 290px;
+        padding: 14px;
+        margin: 0;
+        background: #f8fafc;
+        color: #0f172a;
+      }
+      h1 {
+        font-size: 14px;
+        margin: 0 0 10px 0;
+      }
+      label {
+        display: block;
+        font-size: 11px;
+        color: #475569;
+        margin-bottom: 4px;
+        font-weight: 600;
+      }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 7px 8px;
+        margin-bottom: 8px;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        font-size: 12px;
+      }
+      .presets {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+      .preset-btn {
+        flex: 1;
+        padding: 5px 6px;
+        border: 1px solid #cbd5e1;
+        border-radius: 5px;
+        background: #ffffff;
+        color: #0f172a;
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .save-btn {
+        width: 100%;
+        padding: 8px;
+        border: none;
+        border-radius: 6px;
+        background: #0f172a;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #status {
+        font-size: 11px;
+        color: #059669;
+        margin-top: 8px;
+        min-height: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>FlatLens Preferences</h1>
+    <label for="host">FlatLens App URL</label>
+    <input id="host" type="text" placeholder="http://localhost:3099" />
+    <div class="presets">
+      <button type="button" class="preset-btn" id="useLocal">Local (:3099)</button>
+      <button type="button" class="preset-btn" id="useProd">Vercel Prod</button>
+    </div>
+    <label for="workplace">Default Workplace</label>
+    <input id="workplace" type="text" placeholder="Bagmane Tech Park, CV Raman Nagar" />
+    <button class="save-btn" id="save">Save Settings</button>
+    <div id="status"></div>
+    <script src="popup.js"></script>
+  </body>
+</html>
