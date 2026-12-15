@@ -350,7 +350,8 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
   const elevUrl = `https://api.open-meteo.com/v1/elevation?latitude=${elevLats}&longitude=${elevLngs}`;
 
   // 2. Live nearby Metro/Rail/Bus/Hospitals/Pharmacy/Schools/Supermarkets/Parks via OSM Overpass + Reverse Geocode for nearby areas
-  const overpassQuery = `[out:json][timeout:4];(nwr["station"="subway"](around:3000,${point.lat},${point.lng});nwr["railway"~"station|halt"](around:3000,${point.lat},${point.lng});nwr["amenity"="bus_station"](around:2000,${point.lat},${point.lng});nwr["highway"="bus_stop"](around:1200,${point.lat},${point.lng});nwr["amenity"="hospital"](around:3000,${point.lat},${point.lng});nwr["amenity"="pharmacy"](around:1500,${point.lat},${point.lng});nwr["amenity"="school"](around:2200,${point.lat},${point.lng});nwr["shop"="supermarket"](around:2200,${point.lat},${point.lng});nwr["leisure"="park"](around:1600,${point.lat},${point.lng}););out center 45;`;
+  // Combine tag filters to run ~3x faster on Overpass India tiles
+  const overpassQuery = `[out:json][timeout:4];(nwr["station"="subway"](around:2800,${point.lat},${point.lng});nwr["railway"~"station|halt"](around:2800,${point.lat},${point.lng});nwr["amenity"~"hospital|pharmacy|school|bus_station"](around:2400,${point.lat},${point.lng});nwr["shop"="supermarket"](around:2200,${point.lat},${point.lng});nwr["leisure"="park"](around:1600,${point.lat},${point.lng}););out center 45;`;
   const overpassUrl = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(overpassQuery)}`;
   const revGeoUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${point.lat.toFixed(5)}&lon=${point.lng.toFixed(5)}&zoom=15&addressdetails=1`;
 
@@ -375,12 +376,21 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
           leisure?: string;
         };
       }>;
-    }>(overpassUrl, 4000),
+    }>(overpassUrl, 4500),
     fetchJsonWithTimeout<{
       display_name?: string;
       address?: Record<string, string>;
     }>(revGeoUrl, 3200),
   ]);
+
+  let resolvedOsm = osmData;
+  if (!resolvedOsm?.elements || resolvedOsm.elements.length === 0) {
+    const mirrorUrl = `https://overpass.kumi.systems/api/interpreter?data=${encodeURIComponent(overpassQuery)}`;
+    const mirrorOsm = await fetchJsonWithTimeout<typeof osmData>(mirrorUrl, 4000);
+    if (mirrorOsm?.elements && mirrorOsm.elements.length > 0) {
+      resolvedOsm = mirrorOsm;
+    }
+  }
 
   const aqi =
     typeof aqiData?.current?.us_aqi === "number" ? Math.round(aqiData.current.us_aqi) : null;
@@ -424,8 +434,8 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
   });
 
   const pois: NearbyPOI[] = [];
-  if (osmData?.elements) {
-    for (const el of osmData.elements) {
+  if (resolvedOsm?.elements) {
+    for (const el of resolvedOsm.elements) {
       const lat = el.lat ?? el.center?.lat;
       const lon = el.lon ?? el.center?.lon;
       if (!lat || !lon) continue;

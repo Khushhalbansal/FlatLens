@@ -135,7 +135,7 @@ function extractMoneySignals(text: string): {
 
   let rent: number | undefined;
   const explicitRent = working.match(
-    /(?:\b(?:rent|price|asking)\b\s*[:=-]?\s*(?:₹|rs\.?|inr)?|(?:₹|rs\.?)\s*)(\d[\d,.]*)\s*(k|lakh|lakhs|l)?/i
+    /(?:\b(?:rent|price|asking)\b\s*[:=-]?\s*(?:₹|rs\.?|inr)?|(?:₹|rs\.?)\s*|for-rs-)(\d[\d,.]*)\s*(k|lakh|lakhs|l)?/i
   );
   if (explicitRent) {
     rent = parseIndianMoney(explicitRent[1], explicitRent[2]);
@@ -350,10 +350,10 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
         const cleanedMetaTitle = meta.ogTitle
           .replace(/\s*[|\-–].*(99acres|magicbricks|nobroker|housing|squareyards).*$/i, "")
           .trim();
-        // Ignore generic anti-bot/error titles that lose the URL locality
+        // Ignore generic anti-bot/error/homepage titles that lose the URL locality
         if (
           cleanedMetaTitle.length > 5 &&
-          !/just a moment|access denied|attention required|403|404|nobroker|magicbricks|99acres/i.test(
+          !/just a moment|access denied|attention required|403|404|nobroker|magicbricks|99acres|without\s*brokerage|property\s*(?:portal|site|in\s*india)|real\s*estate\s*in\s*india/i.test(
             cleanedMetaTitle
           )
         ) {
