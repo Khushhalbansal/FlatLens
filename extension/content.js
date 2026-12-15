@@ -53,7 +53,7 @@
 
   btn.addEventListener("click", () => {
     chrome.storage.sync.get(
-      { flatlensHost: "http://localhost:3099", workplace: "Bagmane Tech Park, CV Raman Nagar" },
+      { flatlensHost: "https://flatlens-one.vercel.app", workplace: "Bagmane Tech Park, CV Raman Nagar" },
       (cfg) => {
         const snippet = `${title} ${window.location.href}`.slice(0, 260);
         const target = `${cfg.flatlensHost.replace(/\/$/, "")}/?q=${encodeURIComponent(

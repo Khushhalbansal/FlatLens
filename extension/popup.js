@@ -7,7 +7,7 @@ const statusEl = document.getElementById("status");
 
 chrome.storage.sync.get(
   {
-    flatlensHost: "http://localhost:3099",
+    flatlensHost: "https://flatlens-one.vercel.app",
     workplace: "Bagmane Tech Park, CV Raman Nagar",
   },
   (cfg) => {
@@ -21,7 +21,7 @@ useLocalBtn.addEventListener("click", () => {
 });
 
 useProdBtn.addEventListener("click", () => {
-  hostInput.value = "https://flatlens.vercel.app";
+  hostInput.value = "https://flatlens-one.vercel.app";
 });
 
 saveBtn.addEventListener("click", () => {
