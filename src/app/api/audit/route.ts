@@ -12,12 +12,14 @@ export async function POST(req: Request) {
       );
     }
 
+    const city = body.city || "Bengaluru";
     const report = await runPropertyTruthAudit({
       listingInput: body.listingInput.trim(),
-      workplace: (body.workplace || "City Center").trim(),
-      city: body.city || "Bengaluru",
+      workplace: (body.workplace || city).trim(),
+      city,
       advertisedRent: body.advertisedRent,
       maintenance: body.maintenance,
+      maintenanceIncluded: body.maintenanceIncluded,
       deposit: body.deposit,
       brokerageMonths: body.brokerageMonths,
       claimedMetroMinutes: body.claimedMetroMinutes,

@@ -14,7 +14,7 @@ export async function runPropertyTruthAudit(input: AuditInput): Promise<AuditRep
   const [originGeo, destGeo, societyHistory] = await Promise.all([
     geocodeIndianPlace(parsed.localityQuery, parsed.city),
     geocodeIndianPlace(input.workplace || parsed.city, parsed.city),
-    findMatchingSociety(parsed.combinedRawText, parsed.city),
+    findMatchingSociety(`${parsed.propertyTitle} ${parsed.localityQuery}`, parsed.city),
   ]);
 
   const telemetry = await fetchHyperlocalTelemetry(originGeo.point);

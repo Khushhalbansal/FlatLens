@@ -12,6 +12,7 @@ import {
   Loader2,
   Play,
   ShieldAlert,
+  Trash2,
 } from "lucide-react";
 import type { AuditReport, BulkAuditResult, CityName } from "@/lib/types";
 
@@ -26,18 +27,33 @@ const NeighborhoodMap = dynamic(() => import("./NeighborhoodMap"), {
 
 interface BulkCompareViewProps {
   city: CityName;
+  rawText: string;
+  onChangeRawText: (val: string) => void;
+  carriedCount: number;
+  workplace: string;
+  onChangeWorkplace: (val: string) => void;
+  onClearShortlist: () => void;
   onInspectReport: (report: AuditReport) => void;
 }
 
-const SAMPLE_BULK_SHORTLIST = `Prestige Shantiniketan Whitefield 2BHK 42k + 6.2k maint 2.5L dep 5 min metro
-Sobha Dream Acres Panathur 2BHK 36k 2L dep 10 min metro
-Brigade Metropolis Mahadevapura 2BHK 44k + 4.5k maint 2L dep no brokerage 4 min metro
-Bellandur Ecospace 2BHK 34k 2.5L dep 5 min metro token advance urgent
-Indiranagar 100 Feet Road 2BHK 55k 3L dep 6 min walk metro`;
+const CITY_MAP_CENTERS: Record<CityName, { lat: number; lng: number; label: string }> = {
+  Bengaluru: { lat: 12.9716, lng: 77.5946, label: "Bengaluru Metro Region" },
+  Mumbai: { lat: 19.076, lng: 72.8777, label: "Mumbai & MMR Region" },
+  "Delhi NCR": { lat: 28.6139, lng: 77.209, label: "Delhi NCR Region" },
+  Hyderabad: { lat: 17.385, lng: 78.4867, label: "Hyderabad Metro Region" },
+  Pune: { lat: 18.5204, lng: 73.8567, label: "Pune Metro Region" },
+};
 
-export default function BulkCompareView({ city, onInspectReport }: BulkCompareViewProps) {
-  const [rawText, setRawText] = useState(SAMPLE_BULK_SHORTLIST);
-  const [workplace, setWorkplace] = useState("Bagmane Tech Park, CV Raman Nagar");
+export default function BulkCompareView({
+  city,
+  rawText,
+  onChangeRawText,
+  carriedCount,
+  workplace,
+  onChangeWorkplace,
+  onClearShortlist,
+  onInspectReport,
+}: BulkCompareViewProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [bulkResult, setBulkResult] = useState<BulkAuditResult | null>(null);
@@ -71,7 +87,7 @@ export default function BulkCompareView({ city, onInspectReport }: BulkCompareVi
   const handleCsvUpload = async (file: File | null) => {
     if (!file) return;
     const text = await file.text();
-    setRawText(text);
+    onChangeRawText(text);
   };
 
   const handleDownloadCsv = () => {
@@ -147,15 +163,27 @@ export default function BulkCompareView({ city, onInspectReport }: BulkCompareVi
                 onChange={(e) => handleCsvUpload(e.target.files?.[0] ?? null)}
               />
             </label>
-            <button
-              type="button"
-              onClick={() => setRawText(SAMPLE_BULK_SHORTLIST)}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
-            >
-              Load 5 Bengaluru Sample
-            </button>
+            {rawText.trim() && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkResult(null);
+                  onClearShortlist();
+                }}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+                <span>Clear List</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {carriedCount > 0 && (
+          <div className="mb-3 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
+            Carried {carriedCount} flat(s){workplace ? ` & workplace (${workplace})` : ""} automatically from your Single Audit session. Paste additional URLs/lines below to compare 2–12 flats side-by-side.
+          </div>
+        )}
 
         <form onSubmit={handleRunBulk} className="space-y-3">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
@@ -166,7 +194,7 @@ export default function BulkCompareView({ city, onInspectReport }: BulkCompareVi
               <textarea
                 rows={5}
                 value={rawText}
-                onChange={(e) => setRawText(e.target.value)}
+                onChange={(e) => onChangeRawText(e.target.value)}
                 className="w-full p-3 border border-slate-200 rounded-lg font-mono-num text-xs text-slate-900 focus:outline-none focus:border-slate-900"
                 placeholder="Paste URLs or lines like: Sobha Dream Acres 2BHK 36k 2L dep 10 min metro"
               />
@@ -182,7 +210,8 @@ export default function BulkCompareView({ city, onInspectReport }: BulkCompareVi
                   <input
                     type="text"
                     value={workplace}
-                    onChange={(e) => setWorkplace(e.target.value)}
+                    onChange={(e) => onChangeWorkplace(e.target.value)}
+                    placeholder={`e.g. BKC Mumbai / Cyber City / IT Park in ${city}`}
                     className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-lg text-sm"
                   />
                 </div>
@@ -296,6 +325,7 @@ export default function BulkCompareView({ city, onInspectReport }: BulkCompareVi
                 bulkReports={bulkResult.reports}
                 selectedBulkId={selectedId}
                 onSelectBulk={(id) => setSelectedId(id)}
+                cityCenter={CITY_MAP_CENTERS[city]}
                 heightClass="h-72"
               />
             </div>

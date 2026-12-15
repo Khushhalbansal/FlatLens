@@ -23,8 +23,10 @@ export interface GeoPoint {
 export interface NearbyPOI {
   id: string;
   name: string;
-  category: "metro" | "hospital" | "school" | "supermarket";
+  category: "metro" | "bus" | "hospital" | "pharmacy" | "school" | "supermarket" | "park";
   distanceMeters: number;
+  walkMinutes?: number;
+  autoMinutes?: number;
   lat: number;
   lng: number;
 }
@@ -58,6 +60,10 @@ export interface TelemetrySnapshot {
   nearestMetroKm: number | null;
   nearbyHospitalCount: number;
   nearbySchoolCount: number;
+  nearbySupermarketCount: number;
+  nearbyPharmacyCount: number;
+  nearbyParkCount: number;
+  nearbyAreas: string[];
   pois: NearbyPOI[];
   sourceMode: "LIVE_OPEN_METEO_OSM" | "FALLBACK_ESTIMATE";
 }
@@ -102,6 +108,7 @@ export interface SocietyHazardRecord {
 export interface TrueMonthlyCost {
   advertisedRent: number;
   hiddenMaintenance: number;
+  maintenanceStatus: "included" | "explicit" | "estimated_hidden";
   amortizedBrokerage: number;
   peakCommuteMonthly: number;
   waterTankerMonthlyAvg: number;
@@ -117,6 +124,7 @@ export interface AuditInput {
   city: CityName;
   advertisedRent?: number;
   maintenance?: number;
+  maintenanceIncluded?: boolean;
   deposit?: number;
   brokerageMonths?: number;
   claimedMetroMinutes?: number;

@@ -19,27 +19,27 @@ const CITY_HINTS: Array<{ city: CityName; patterns: RegExp }> = [
   {
     city: "Bengaluru",
     patterns:
-      /\b(bengaluru|bangalore|whitefield|indiranagar|koramangala|hsr|bellandur|marathahalli|electronic city|sarjapur|hebbal|yelahanka|jayanagar|jp nagar|hoodi|btm|mahadevapura|varthur|panathur)\b/i,
+      /\b(bengaluru|bangalore|whitefield|indiranagar|koramangala|hsr|bellandur|marathahalli|electronic city|sarjapur|hebbal|yelahanka|jayanagar|jp nagar|hoodi|btm|mahadevapura|varthur|panathur|kadugodi|kr puram|yeshwanthpur|rajajinagar|malleswaram|banashankari)\b/i,
   },
   {
     city: "Mumbai",
     patterns:
-      /\b(mumbai|bandra|andheri|powai|lower parel|worli|thane|navi mumbai|chembur|goregaon|malad|kandivali|dadar|kurla|bkc|vikhroli|ghatkopar|borivali)\b/i,
+      /\b(mumbai|bhayandar|bhayander|mira road|mira-bhayandar|vasai|virar|nalasopara|dahisar|borivali|kandivali|malad|goregaon|jogeshwari|andheri|vile parle|santacruz|khar|bandra|dadar|lower parel|worli|powai|thane|kalyan|dombivli|navi mumbai|vashi|nerul|kharghar|panvel|airoli|ghansoli|chembur|kurla|bkc|vikhroli|ghatkopar|mulund|bhandup)\b/i,
   },
   {
     city: "Delhi NCR",
     patterns:
-      /\b(delhi|gurugram|gurgaon|noida|greater noida|faridabad|ghaziabad|dwarka|saket|hauz khas|vasant kunj|dlf phase|golf course road|sohna|indirapuram)\b/i,
+      /\b(delhi|new delhi|gurugram|gurgaon|noida|greater noida|faridabad|ghaziabad|dwarka|saket|hauz khas|vasant kunj|dlf phase|golf course road|sohna|indirapuram|rohini|pitampura|lajpat nagar|moti nagar|janakpuri|vaishali)\b/i,
   },
   {
     city: "Hyderabad",
     patterns:
-      /\b(hyderabad|gachibowli|hitec|madhapur|kondapur|kokapet|jubilee hills|banjara hills|miyapur|kukatpally|manikonda|nallagandla|financial district)\b/i,
+      /\b(hyderabad|gachibowli|hitec|madhapur|kondapur|kokapet|jubilee hills|banjara hills|miyapur|kukatpally|manikonda|nallagandla|financial district|nanakramguda|raidurg|begumpet|secunderabad|bachupally)\b/i,
   },
   {
     city: "Pune",
     patterns:
-      /\b(pune|hinjewadi|wakad|baner|balewadi|kharadi|viman nagar|koregaon park|kalyani nagar|magarpatta|hadapsar|aundh|kothrud|pimpri|chinchwad)\b/i,
+      /\b(pune|hinjewadi|wakad|baner|balewadi|kharadi|viman nagar|koregaon park|kalyani nagar|magarpatta|hadapsar|aundh|kothrud|pimpri|chinchwad|pimple saudagar|wagholi|undri|bavdhan|yerwada)\b/i,
   },
 ];
 
@@ -74,6 +74,7 @@ function parseIndianMoney(token: string, unit?: string): number | undefined {
 function extractMoneySignals(text: string): {
   rent?: number;
   maintenance?: number;
+  maintenanceIncluded: boolean;
   deposit?: number;
   brokerageMonths?: number;
   claimedMetroMinutes?: number;
@@ -82,22 +83,39 @@ function extractMoneySignals(text: string): {
   const bhkMatch = text.match(/\b([1-5]\s*(?:\.\d)?\s*bhk|1\s*rk|studio)\b/i);
   const bhk = bhkMatch ? bhkMatch[1].toUpperCase().replace(/\s+/g, " ") : undefined;
 
+  const maintenanceIncluded =
+    /\b(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\s*(?:is|are|charges?)?\s*(?:included|incl\.?|inclusive|nil|zero|free|0)\b/i.test(
+      text
+    ) ||
+    /\b(?:included|inclusive\s*of|including|no\s*extra|zero|free)\s*(?:of\s*)?(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\b/i.test(
+      text
+    ) ||
+    /\bmaint(?:enance)?\s*[:|\-\s]+\s*(?:included|no\s*extra|nil|₹?\s*0\b)/i.test(text);
+
   // Track matched spans so deposit/maintenance numbers aren't double-counted as rent
   let working = text;
 
   let maintenance: number | undefined;
-  const preMaint = working.match(
-    /(?:\+\s*)?(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l)?\s*(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\b/i
-  );
-  const postMaint = !preMaint
-    ? working.match(
-        /\b(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\s*[:=-]\s*(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l)?/i
-      )
-    : null;
-  const maintMatch = preMaint || postMaint;
-  if (maintMatch) {
-    maintenance = parseIndianMoney(maintMatch[1], maintMatch[2]);
-    working = working.replace(maintMatch[0], " ");
+  if (maintenanceIncluded) {
+    maintenance = 0;
+    working = working.replace(
+      /\b(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\s*[:|\-\s]*(?:included|incl\.?|inclusive|nil|zero|free|₹?\s*0)?/gi,
+      " "
+    );
+  } else {
+    const preMaint = working.match(
+      /(?:\+\s*)?(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l)?\s*(?:\/\s*m(?:o|onth)?\s*)?(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\b/i
+    );
+    const postMaint = !preMaint
+      ? working.match(
+          /\b(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\s*[:=|\-\s]+(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l)?/i
+        )
+      : null;
+    const maintMatch = preMaint || postMaint;
+    if (maintMatch) {
+      maintenance = parseIndianMoney(maintMatch[1], maintMatch[2]);
+      working = working.replace(maintMatch[0], " ");
+    }
   }
 
   let deposit: number | undefined;
@@ -143,17 +161,56 @@ function extractMoneySignals(text: string): {
     claimedMetroMinutes = Number.parseInt(metroMinMatch[1], 10);
   }
 
-  return { rent, maintenance, deposit, brokerageMonths, claimedMetroMinutes, bhk };
+  return {
+    rent,
+    maintenance,
+    maintenanceIncluded,
+    deposit,
+    brokerageMonths,
+    claimedMetroMinutes,
+    bhk,
+  };
+}
+
+function formatSlugPhrase(slug: string): string {
+  return slug
+    .replace(/[-_]+/g, " ")
+    .replace(/\b(?=[a-z0-9]*\d)[a-z0-9]{6,}\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .filter((w) => w.length > 1 && !/^\d+$/.test(w))
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(" ");
 }
 
 function cleanSlugTitle(urlObj: URL): { title: string; localityHint: string } {
-  const pathParts = urlObj.pathname
+  const rawPath = decodeURIComponent(urlObj.pathname);
+
+  // Extract structured locality from Indian portal URLs, e.g.:
+  // /property/2-bhk-apartment-for-rent-in-bhayandar-west-mumbai-for-rs-22000-month/8a9f.../detail
+  // /2-bhk-flat-for-rent-in-whitefield-bengaluru-spid-X123
+  const inLocalityMatch = rawPath.match(
+    /(?:^|[/-])in-([a-z0-9-]+?)(?:-for-rs|-rs-|-beyond-|-spid-|-zid-|-pid-|-id-|\d{5,}|\/|$)/i
+  );
+  // MagicBricks style: ...-FOR-Rent-Bhayandar-West-in-Mumbai
+  const mbLocalityMatch = rawPath.match(
+    /(?:for-rent|for-sale)-([a-z0-9-]+?)-in-([a-z0-9-]+?)(?:&|\/|$)/i
+  );
+
+  let localityHint = "";
+  if (inLocalityMatch?.[1]) {
+    localityHint = formatSlugPhrase(inLocalityMatch[1]);
+  } else if (mbLocalityMatch?.[1] && mbLocalityMatch?.[2]) {
+    localityHint = `${formatSlugPhrase(mbLocalityMatch[1])}, ${formatSlugPhrase(mbLocalityMatch[2])}`;
+  }
+
+  const pathParts = rawPath
     .split("/")
     .filter(Boolean)
     .join(" ")
     .replace(/[-_]+/g, " ")
-    .replace(/\b(spid|zid|pid|nb|property|for|rent|sale|in|bhk|flat|apartment)\b/gi, " ")
-    // Strip alphanumeric/hex listing IDs (tokens with digits), preserving alphabetic locality names
+    .replace(/\b(spid|zid|pid|nb|property|propertydetails|detail|for|rent|sale|in|bhk|flat|apartment|multistorey|beyond)\b/gi, " ")
     .replace(/\b(?=[a-z0-9]*\d)[a-z0-9]{6,}\b/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -164,12 +221,12 @@ function cleanSlugTitle(urlObj: URL): { title: string; localityHint: string } {
     .slice(0, 10);
 
   const formatted = words
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
     .join(" ");
 
   return {
     title: formatted || `${urlObj.hostname} Listing`,
-    localityHint: formatted,
+    localityHint: localityHint || formatted,
   };
 }
 
@@ -256,6 +313,7 @@ export interface ParsedListing {
   bhkLabel: string;
   advertisedRent: number;
   maintenance: number;
+  maintenanceIncluded: boolean;
   deposit: number;
   brokerageMonths: number;
   claimedMetroMinutes: number | null;
@@ -277,6 +335,7 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
 
   let originalUrl: string | undefined;
   let urlDerivedTitle = "";
+  let slugLocalityHint = "";
   let ogText = "";
 
   if (/^https?:\/\//i.test(raw)) {
@@ -285,9 +344,21 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
       originalUrl = urlObj.toString();
       const slug = cleanSlugTitle(urlObj);
       urlDerivedTitle = slug.title;
+      slugLocalityHint = slug.localityHint;
       const meta = await fetchSafeListingOgMeta(urlObj);
       if (meta.ogTitle) {
-        urlDerivedTitle = meta.ogTitle.replace(/\s*[|\-–].*(99acres|magicbricks|nobroker|housing).*$/i, "").trim();
+        const cleanedMetaTitle = meta.ogTitle
+          .replace(/\s*[|\-–].*(99acres|magicbricks|nobroker|housing|squareyards).*$/i, "")
+          .trim();
+        // Ignore generic anti-bot/error titles that lose the URL locality
+        if (
+          cleanedMetaTitle.length > 5 &&
+          !/just a moment|access denied|attention required|403|404|nobroker|magicbricks|99acres/i.test(
+            cleanedMetaTitle
+          )
+        ) {
+          urlDerivedTitle = cleanedMetaTitle;
+        }
       }
       if (meta.ogDescription) {
         ogText = meta.ogDescription;
@@ -297,15 +368,21 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
     }
   }
 
-  const combinedRawText = [raw, urlDerivedTitle, ogText, extraText].filter(Boolean).join(" ");
-  const city = inferCity(combinedRawText, input.city);
-  const extracted = extractMoneySignals(combinedRawText);
+  // Keep listing-identity text strictly separate from scraped page body markdown
+  // so footer/nav links on portal pages (e.g., "Bandra" sidebar links) NEVER hijack locality/city/society matching!
+  const identityText = [raw, urlDerivedTitle, slugLocalityHint, extraText].filter(Boolean).join(" ");
+  const moneySourceText = [identityText, ogText].filter(Boolean).join(" ");
+  const city = inferCity(identityText, input.city);
+  const extracted = extractMoneySignals(moneySourceText);
+  const maintenanceIncluded =
+    input.maintenanceIncluded ?? extracted.maintenanceIncluded;
 
   const cleanPlainTitle = originalUrl
-    ? urlDerivedTitle || "Audited Property Listing"
+    ? urlDerivedTitle || slugLocalityHint || "Audited Property Listing"
     : raw
         .replace(/(?:\+\s*)?(?:₹|rs\.?|inr)?\s*\d[\d,.]*\s*(?:k|lakh|lakhs|l|cr)?\s*(?:maint(?:enance)?|dep(?:osit)?|security)\b/gi, "")
         .replace(/\b(?:dep(?:osit)?|maint(?:enance)?)\s*[:=-]?\s*(?:₹|rs\.?|inr)?\s*[\d.,]+\s*(?:k|l|lakhs?|cr)?\b/gi, "")
+        .replace(/\b(?:maint(?:enance)?\s*(?:is\s*)?(?:included|incl\.?|inclusive|nil|free)|(?:included|inclusive\s*of|including)\s*maint(?:enance)?)\b/gi, "")
         .replace(/(?:₹|rs\.?|inr)\s*\d[\d,.]*\s*(?:k|lakh|lakhs|l)?/gi, "")
         .replace(/\b\d{1,3}(?:\.\d+)?\s*k\b/gi, "")
         .replace(/\b\d{1,2}\s*min(?:s|utes?)?\s*(?:walk|away|from|to)?\s*(?:metro|station|it\s*park|tech\s*park)\b/gi, "")
@@ -319,10 +396,11 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
       ? input.advertisedRent
       : extracted.rent ?? DEFAULT_CITY_RENTS[city];
 
-  const maintenance =
-    input.maintenance !== undefined && input.maintenance >= 0
-      ? input.maintenance
-      : extracted.maintenance ?? 0;
+  const maintenance = maintenanceIncluded
+    ? 0
+    : input.maintenance !== undefined && input.maintenance >= 0
+    ? input.maintenance
+    : extracted.maintenance ?? 0;
 
   const deposit =
     input.deposit && input.deposit > 0
@@ -339,9 +417,16 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
       ? input.claimedMetroMinutes
       : extracted.claimedMetroMinutes ?? null;
 
-  // Build focused geocoding query by stripping pricing/BHK tokens
-  const localityQuery = cleanPlainTitle
-    .replace(/\b([1-5]\s*(?:\.\d)?\s*bhk|1\s*rk|studio|semi[- ]?furnished|fully[- ]?furnished|unfurnished|for rent|flat|apartment)\b/gi, "")
+  // Build focused geocoding query: prefer explicit -in-<locality> slug for portal URLs
+  const titleLocalityExtract = cleanPlainTitle.match(
+    /\bin\s+([a-z0-9\s,.-]+?)(?:\s+for\s+rent|\s+beyond|\s*$)/i
+  );
+  const rawGeoBase =
+    (originalUrl && slugLocalityHint ? slugLocalityHint : "") ||
+    (titleLocalityExtract?.[1] ? titleLocalityExtract[1] : cleanPlainTitle);
+
+  const localityQuery = rawGeoBase
+    .replace(/\b([1-5]\s*(?:\.\d)?\s*bhk|1\s*rk|studio|semi[- ]?furnished|fully[- ]?furnished|unfurnished|for\s+rent|for\s+sale|flat|apartment|house|independent|beyond)\b/gi, "")
     .replace(/[-—|]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -351,14 +436,15 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
     originalUrl,
     city,
     propertyTitle: cleanPlainTitle,
-    localityQuery: localityQuery || raw,
+    localityQuery: localityQuery || slugLocalityHint || raw,
     bhkLabel: extracted.bhk || "2 BHK",
     advertisedRent,
     maintenance,
+    maintenanceIncluded,
     deposit,
     brokerageMonths,
     claimedMetroMinutes,
-    combinedRawText,
+    combinedRawText: identityText,
   };
 }
 

@@ -9,16 +9,31 @@ interface NeighborhoodMapProps {
   bulkReports?: AuditReport[];
   selectedBulkId?: string | null;
   onSelectBulk?: (id: string) => void;
+  cityCenter?: { lat: number; lng: number; label: string };
   showFloodOverlay?: boolean;
   heightClass?: string;
   heightPx?: number;
 }
+
+const POI_STYLE: Record<
+  string,
+  { color: string; tag: string }
+> = {
+  metro: { color: "#0F172A", tag: "RAIL / METRO" },
+  bus: { color: "#0369A1", tag: "BUS STOP" },
+  hospital: { color: "#DC2626", tag: "HOSPITAL" },
+  pharmacy: { color: "#E11D48", tag: "PHARMACY" },
+  school: { color: "#7C3AED", tag: "SCHOOL" },
+  supermarket: { color: "#D97706", tag: "SUPERMARKET" },
+  park: { color: "#059669", tag: "PARK" },
+};
 
 export default function NeighborhoodMap({
   report,
   bulkReports,
   selectedBulkId,
   onSelectBulk,
+  cityCenter,
   showFloodOverlay = false,
   heightClass = "h-64",
   heightPx = 270,
@@ -34,9 +49,15 @@ export default function NeighborhoodMap({
     if (!el || mapRef.current) return;
 
     const initialLat =
-      report?.propertyPoint.lat ?? bulkReports?.[0]?.propertyPoint.lat ?? 12.9716;
+      report?.propertyPoint.lat ??
+      bulkReports?.[0]?.propertyPoint.lat ??
+      cityCenter?.lat ??
+      12.9716;
     const initialLng =
-      report?.propertyPoint.lng ?? bulkReports?.[0]?.propertyPoint.lng ?? 77.5946;
+      report?.propertyPoint.lng ??
+      bulkReports?.[0]?.propertyPoint.lng ??
+      cityCenter?.lng ??
+      77.5946;
 
     const map = L.map(el, {
       center: [initialLat, initialLng],
@@ -184,19 +205,20 @@ export default function NeighborhoodMap({
           .addTo(group);
       }
 
-      for (const poi of telemetry.pois.slice(0, 8)) {
-        const poiColor = poi.category === "metro" ? "#0F172A" : "#64748B";
+      for (const poi of telemetry.pois.slice(0, 16)) {
+        const meta = POI_STYLE[poi.category] || { color: "#64748B", tag: poi.category.toUpperCase() };
+        const walkLabel = poi.walkMinutes ? ` · ${poi.walkMinutes}m walk` : "";
         L.circleMarker([poi.lat, poi.lng], {
-          radius: 5,
+          radius: poi.category === "metro" ? 6 : 5,
           color: "#FFFFFF",
-          fillColor: poiColor,
-          fillOpacity: 0.9,
+          fillColor: meta.color,
+          fillOpacity: 0.92,
           weight: 1.5,
         })
           .bindPopup(
-            `<strong>${poi.name}</strong><br/>${poi.category.toUpperCase()} · ${(
+            `<strong>${poi.name}</strong><br/>${meta.tag} · ${(
               poi.distanceMeters / 1000
-            ).toFixed(1)} km`
+            ).toFixed(2)} km${walkLabel}`
           )
           .addTo(group);
       }
@@ -232,6 +254,22 @@ export default function NeighborhoodMap({
 
       boundsPoints.push([propertyPoint.lat, propertyPoint.lng]);
       boundsPoints.push([workplacePoint.lat, workplacePoint.lng]);
+    } else if (cityCenter) {
+      L.circleMarker([cityCenter.lat, cityCenter.lng], {
+        radius: 9,
+        color: "#FFFFFF",
+        fillColor: "#059669",
+        fillOpacity: 0.95,
+        weight: 2.5,
+      })
+        .bindPopup(
+          `<strong>${cityCenter.label}</strong><br/>Paste a flat link or area to map stations, AQI & flood telemetry.`
+        )
+        .addTo(group);
+
+      map.invalidateSize({ animate: false });
+      map.setView([cityCenter.lat, cityCenter.lng], 12);
+      return;
     }
 
     map.invalidateSize({ animate: false });
@@ -240,7 +278,7 @@ export default function NeighborhoodMap({
     } else if (boundsPoints.length === 1) {
       map.setView(boundsPoints[0], 14);
     }
-  }, [report, bulkReports, selectedBulkId, showFloodOverlay, onSelectBulk]);
+  }, [report, bulkReports, selectedBulkId, cityCenter, showFloodOverlay, onSelectBulk]);
 
   return (
     <div className="relative w-full">

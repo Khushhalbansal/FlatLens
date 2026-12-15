@@ -25,6 +25,8 @@ function FlatLensWorkspaceInner() {
   const searchParams = useSearchParams();
   const { isSignedIn } = useAuth();
 
+  const initialQuery = searchParams.get("q")?.trim() || "";
+  const initialWorkplace = searchParams.get("workplace")?.trim() || "";
   const initialCity = (searchParams.get("city") as CityName) || "Bengaluru";
   const [city, setCity] = useState<CityName>(
     CITIES.includes(initialCity) ? initialCity : "Bengaluru"
@@ -33,11 +35,44 @@ function FlatLensWorkspaceInner() {
   const [cityMenuOpen, setCityMenuOpen] = useState(false);
 
   const [report, setReport] = useState<AuditReport | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(initialQuery));
   const [error, setError] = useState<string | null>(null);
+
+  // Shared Single-Audit -> Bulk-Compare shortlist state (no useEffect sync needed)
+  const [singleListingInput, setSingleListingInput] = useState(initialQuery);
+  const [shortlistLines, setShortlistLines] = useState<string[]>([]);
+  const [bulkRawText, setBulkRawText] = useState("");
+  const [sharedWorkplace, setSharedWorkplace] = useState(initialWorkplace);
 
   const [savedDrawerOpen, setSavedDrawerOpen] = useState(false);
   const [savedItems, setSavedItems] = useState<SavedItem[]>([]);
+
+  const enqueueShortlist = useCallback(
+    (rawLine: string, workplaceText?: string) => {
+      const cleaned = rawLine.trim();
+      if (workplaceText?.trim()) {
+        setSharedWorkplace(workplaceText.trim());
+      }
+      if (!cleaned) return;
+      setShortlistLines((prev) => {
+        if (prev.some((p) => p.toLowerCase() === cleaned.toLowerCase())) {
+          return prev;
+        }
+        return [...prev, cleaned].slice(-12);
+      });
+      setBulkRawText((prev) => {
+        const lines = prev
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        if (lines.some((l) => l.toLowerCase() === cleaned.toLowerCase())) {
+          return prev;
+        }
+        return [...lines, cleaned].slice(-12).join("\n");
+      });
+    },
+    []
+  );
 
   const runAudit = useCallback(
     async (payload: {
@@ -46,6 +81,7 @@ function FlatLensWorkspaceInner() {
       city: CityName;
       advertisedRent?: number;
       maintenance?: number;
+      maintenanceIncluded?: boolean;
       deposit?: number;
       claimedMetroMinutes?: number;
       listingText?: string;
@@ -64,20 +100,43 @@ function FlatLensWorkspaceInner() {
           return;
         }
         setReport(data.report);
+        if (data.report?.city && CITIES.includes(data.report.city)) {
+          setCity(data.report.city);
+        }
+        // Format a rich single line carrying user's numeric/text overrides into Bulk Compare
+        const extraBits = [
+          payload.advertisedRent ? `₹${payload.advertisedRent}` : "",
+          payload.maintenanceIncluded
+            ? "maintenance included"
+            : payload.maintenance && payload.maintenance > 0
+            ? `+ ${payload.maintenance} maint`
+            : "",
+          payload.deposit ? `${payload.deposit} dep` : "",
+          payload.claimedMetroMinutes ? `${payload.claimedMetroMinutes} min metro` : "",
+          payload.listingText ? payload.listingText : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        const carriedLine = extraBits
+          ? `${payload.listingInput.trim()} ${extraBits}`
+          : payload.listingInput.trim();
+        enqueueShortlist(carriedLine, payload.workplace);
       } catch {
         setError("Network error running Truth Audit.");
       } finally {
         setLoading(false);
       }
     },
-    []
+    [enqueueShortlist]
   );
 
-  // Run initial live audit on mount (supporting ?q=... from Chrome Extension)
+  // Only auto-run on mount when explicitly opened via ?q=... from Extension or Bookmarklet
   useEffect(() => {
+    const q = searchParams.get("q")?.trim();
+    if (!q) return;
+
     let active = true;
-    const q = searchParams.get("q");
-    const w = searchParams.get("workplace") || "Bagmane Tech Park, CV Raman Nagar";
+    const w = searchParams.get("workplace")?.trim() || "";
     const c = (searchParams.get("city") as CityName) || "Bengaluru";
     const resolvedCity = CITIES.includes(c) ? c : "Bengaluru";
 
@@ -85,9 +144,7 @@ function FlatLensWorkspaceInner() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        listingInput:
-          q ||
-          "Prestige Shantiniketan, Whitefield — 2BHK 42k + 6.2k maint 2.5L dep 5 min walk metro",
+        listingInput: q,
         workplace: w,
         city: resolvedCity,
       }),
@@ -95,8 +152,13 @@ function FlatLensWorkspaceInner() {
       .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
       .then(({ ok, data }) => {
         if (!active) return;
-        if (ok && data.report) setReport(data.report);
-        else setError(data.error || "Initial audit failed");
+        if (ok && data.report) {
+          setReport(data.report);
+          setCity(data.report.city);
+          enqueueShortlist(q, w);
+        } else {
+          setError(data.error || "Audit failed");
+        }
       })
       .catch(() => {
         if (active) setError("Network error running Truth Audit.");
@@ -172,7 +234,7 @@ function FlatLensWorkspaceInner() {
               </div>
             </button>
 
-            <div className="relative hidden sm:block">
+            <div className="relative">
               <button
                 type="button"
                 onClick={() => setCityMenuOpen((v) => !v)}
@@ -184,7 +246,7 @@ function FlatLensWorkspaceInner() {
               </button>
 
               {cityMenuOpen && (
-                <div className="absolute left-0 mt-1.5 w-44 rounded-lg bg-white border border-slate-200 py-1 z-50">
+                <div className="absolute left-0 mt-1.5 w-44 rounded-lg bg-white border border-slate-200 py-1 z-50 shadow-sm">
                   {CITIES.map((c) => (
                     <button
                       key={c}
@@ -192,6 +254,10 @@ function FlatLensWorkspaceInner() {
                       onClick={() => {
                         setCity(c);
                         setCityMenuOpen(false);
+                        setError(null);
+                        if (report && report.city !== c) {
+                          setReport(null);
+                        }
                       }}
                       className={`w-full text-left px-3 py-1.5 font-mono-num text-xs hover:bg-slate-50 ${
                         c === city ? "text-emerald-700 font-semibold bg-emerald-50/50" : "text-slate-700"
@@ -289,7 +355,16 @@ function FlatLensWorkspaceInner() {
             report={report}
             loading={loading}
             error={error}
+            listingInput={singleListingInput}
+            onChangeListingInput={setSingleListingInput}
+            workplace={sharedWorkplace}
+            onChangeWorkplace={setSharedWorkplace}
+            shortlistCount={shortlistLines.length}
             onRunAudit={runAudit}
+            onQueueToBulk={(line, wp) => {
+              enqueueShortlist(line, wp);
+              setActiveTab("bulk");
+            }}
             onNavigateTab={(t) => setActiveTab(t)}
           />
         )}
@@ -297,8 +372,19 @@ function FlatLensWorkspaceInner() {
         {activeTab === "bulk" && (
           <BulkCompareView
             city={city}
+            rawText={bulkRawText}
+            onChangeRawText={setBulkRawText}
+            carriedCount={shortlistLines.length}
+            workplace={sharedWorkplace}
+            onChangeWorkplace={setSharedWorkplace}
+            onClearShortlist={() => {
+              setShortlistLines([]);
+              setBulkRawText("");
+            }}
             onInspectReport={(selected) => {
               setReport(selected);
+              setCity(selected.city);
+              setSingleListingInput(selected.originalUrl || selected.propertyTitle);
               setActiveTab("single");
             }}
           />
@@ -342,6 +428,10 @@ function FlatLensWorkspaceInner() {
                         type="button"
                         onClick={() => {
                           setReport(item.report);
+                          setCity(item.report.city);
+                          setSingleListingInput(
+                            item.report.originalUrl || item.report.propertyTitle
+                          );
                           setActiveTab("single");
                           setSavedDrawerOpen(false);
                         }}

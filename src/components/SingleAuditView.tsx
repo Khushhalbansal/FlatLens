@@ -45,87 +45,50 @@ interface SingleAuditViewProps {
   report: AuditReport | null;
   loading: boolean;
   error: string | null;
+  listingInput: string;
+  onChangeListingInput: (val: string) => void;
+  workplace: string;
+  onChangeWorkplace: (val: string) => void;
+  shortlistCount: number;
   onRunAudit: (payload: {
     listingInput: string;
     workplace: string;
     city: CityName;
     advertisedRent?: number;
     maintenance?: number;
+    maintenanceIncluded?: boolean;
     deposit?: number;
     claimedMetroMinutes?: number;
     listingText?: string;
   }) => Promise<void>;
+  onQueueToBulk: (line: string, workplace: string) => void;
   onNavigateTab: (tab: "vault" | "bulk" | "lease") => void;
 }
 
-const CITY_PRESETS: Record<
-  CityName,
-  Array<{ label: string; listingInput: string; workplace: string; rent: number; maint: number; dep: number; metroMin: number }>
-> = {
-  Bengaluru: [
-    {
-      label: "Prestige Shantiniketan, Whitefield",
-      listingInput: "Prestige Shantiniketan, Whitefield — 2BHK 42k + 6.2k maint 2.5L dep 5 min walk metro",
-      workplace: "Bagmane Tech Park, CV Raman Nagar",
-      rent: 42000,
-      maint: 6200,
-      dep: 250000,
-      metroMin: 5,
-    },
-    {
-      label: "Sobha Dream Acres, Panathur",
-      listingInput: "Sobha Dream Acres, Panathur 2BHK 36k 2L dep 10 min metro",
-      workplace: "Ecospace Bellandur",
-      rent: 36000,
-      maint: 0,
-      dep: 200000,
-      metroMin: 10,
-    },
-  ],
-  Mumbai: [
-    {
-      label: "Hiranandani Gardens, Powai",
-      listingInput: "Hiranandani Gardens Powai 2BHK 72k 3L dep 10 min metro",
-      workplace: "Bandra Kurla Complex (BKC)",
-      rent: 72000,
-      maint: 0,
-      dep: 300000,
-      metroMin: 10,
-    },
-  ],
-  "Delhi NCR": [
-    {
-      label: "DLF Regency Park, Phase 4",
-      listingInput: "DLF Regency Park DLF Phase 4 Gurugram 3BHK 54k 1.1L dep 6 min metro",
-      workplace: "DLF Cyber City, Gurugram",
-      rent: 54000,
-      maint: 5500,
-      dep: 110000,
-      metroMin: 6,
-    },
-  ],
-  Hyderabad: [
-    {
-      label: "My Home Bhooja, Raidurg",
-      listingInput: "My Home Bhooja Raidurg HITEC City 3BHK 68k + 8.5k maint 2L dep 5 min metro",
-      workplace: "Mindspace Madhapur",
-      rent: 68000,
-      maint: 8500,
-      dep: 200000,
-      metroMin: 5,
-    },
-  ],
-  Pune: [
-    {
-      label: "Paranjape Blue Ridge, Hinjewadi",
-      listingInput: "Paranjape Blue Ridge Hinjewadi Phase 1 2BHK 31k 90k dep 8 min metro",
-      workplace: "Kharadi EON IT Park",
-      rent: 31000,
-      maint: 3200,
-      dep: 90000,
-      metroMin: 8,
-    },
-  ],
+const CITY_MAP_CENTERS: Record<CityName, { lat: number; lng: number; label: string }> = {
+  Bengaluru: { lat: 12.9716, lng: 77.5946, label: "Bengaluru Metro Region" },
+  Mumbai: { lat: 19.076, lng: 72.8777, label: "Mumbai & MMR Region" },
+  "Delhi NCR": { lat: 28.6139, lng: 77.209, label: "Delhi NCR Region" },
+  Hyderabad: { lat: 17.385, lng: 78.4867, label: "Hyderabad Metro Region" },
+  Pune: { lat: 18.5204, lng: 73.8567, label: "Pune Metro Region" },
+};
+
+const CITY_WORKPLACE_HINTS: Record<CityName, string> = {
+  Bengaluru: "e.g. Bagmane Tech Park / Ecospace Bellandur",
+  Mumbai: "e.g. Bandra Kurla Complex (BKC) / Lower Parel / Andheri",
+  "Delhi NCR": "e.g. DLF Cyber City Gurugram / Noida Sector 62",
+  Hyderabad: "e.g. Mindspace Madhapur / Financial District",
+  Pune: "e.g. Hinjewadi Phase 1 / Kharadi EON IT Park",
+};
+
+const POI_BADGE_CLASS: Record<string, string> = {
+  metro: "bg-slate-900 text-white",
+  bus: "bg-sky-50 text-sky-800 border border-sky-200",
+  hospital: "bg-rose-50 text-rose-800 border border-rose-200",
+  pharmacy: "bg-pink-50 text-pink-800 border border-pink-200",
+  school: "bg-violet-50 text-violet-800 border border-violet-200",
+  supermarket: "bg-amber-50 text-amber-800 border border-amber-200",
+  park: "bg-emerald-50 text-emerald-800 border border-emerald-200",
 };
 
 export default function SingleAuditView({
@@ -133,17 +96,20 @@ export default function SingleAuditView({
   report,
   loading,
   error,
+  listingInput,
+  onChangeListingInput,
+  workplace,
+  onChangeWorkplace,
+  shortlistCount,
   onRunAudit,
+  onQueueToBulk,
   onNavigateTab,
 }: SingleAuditViewProps) {
   const { isSignedIn } = useAuth();
-  const [listingInput, setListingInput] = useState(
-    "Prestige Shantiniketan, Whitefield — 2BHK 42k + 6.2k maint 2.5L dep 5 min walk metro"
-  );
-  const [workplace, setWorkplace] = useState("Bagmane Tech Park, CV Raman Nagar");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [rentStr, setRentStr] = useState("");
   const [maintStr, setMaintStr] = useState("");
+  const [maintIncluded, setMaintIncluded] = useState(false);
   const [depStr, setDepStr] = useState("");
   const [claimedMetroStr, setClaimedMetroStr] = useState("");
   const [extraText, setExtraText] = useState("");
@@ -156,35 +122,18 @@ export default function SingleAuditView({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!listingInput.trim()) return;
     setSaveState("idle");
     await onRunAudit({
       listingInput,
       workplace,
       city,
       advertisedRent: rentStr ? Number(rentStr) : undefined,
-      maintenance: maintStr ? Number(maintStr) : undefined,
+      maintenance: maintIncluded ? 0 : maintStr ? Number(maintStr) : undefined,
+      maintenanceIncluded: maintIncluded || undefined,
       deposit: depStr ? Number(depStr) : undefined,
       claimedMetroMinutes: claimedMetroStr ? Number(claimedMetroStr) : undefined,
       listingText: extraText || undefined,
-    });
-  };
-
-  const handlePreset = async (preset: (typeof CITY_PRESETS)["Bengaluru"][number]) => {
-    setListingInput(preset.listingInput);
-    setWorkplace(preset.workplace);
-    setRentStr(String(preset.rent));
-    setMaintStr(String(preset.maint));
-    setDepStr(String(preset.dep));
-    setClaimedMetroStr(String(preset.metroMin));
-    setSaveState("idle");
-    await onRunAudit({
-      listingInput: preset.listingInput,
-      workplace: preset.workplace,
-      city,
-      advertisedRent: preset.rent,
-      maintenance: preset.maint,
-      deposit: preset.dep,
-      claimedMetroMinutes: preset.metroMin,
     });
   };
 
@@ -247,8 +196,8 @@ export default function SingleAuditView({
                   <input
                     type="text"
                     value={listingInput}
-                    onChange={(e) => setListingInput(e.target.value)}
-                    placeholder="Paste 99acres / NoBroker URL or '2BHK Indiranagar 40k'"
+                    onChange={(e) => onChangeListingInput(e.target.value)}
+                    placeholder={`Paste NoBroker / 99acres / MagicBricks URL or type flat details in ${city}…`}
                     className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-slate-900"
                     required
                   />
@@ -264,8 +213,8 @@ export default function SingleAuditView({
                   <input
                     type="text"
                     value={workplace}
-                    onChange={(e) => setWorkplace(e.target.value)}
-                    placeholder="e.g. Bagmane Tech Park"
+                    onChange={(e) => onChangeWorkplace(e.target.value)}
+                    placeholder={CITY_WORKPLACE_HINTS[city]}
                     className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-slate-900"
                   />
                 </div>
@@ -287,37 +236,37 @@ export default function SingleAuditView({
               </div>
             </div>
 
-            {/* Advanced overrides toggle */}
+            {/* Advanced overrides + quick carry toggle */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-mono-num text-[11px] text-slate-500 mr-1">
-                  TRY LIVE PRESETS:
-                </span>
-                {(CITY_PRESETS[city] || CITY_PRESETS.Bengaluru).map((p) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    onClick={() => handlePreset(p)}
-                    className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 border border-slate-200 font-mono-num text-[11px] text-slate-700 transition-colors"
-                  >
-                    {p.label}
-                  </button>
-                ))}
+              <div className="font-mono-num text-[11px] text-slate-500">
+                City target: <span className="font-semibold text-slate-800">{city}</span> · Auto-fetches stations, amenities, AQI & flood terrain
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowAdvanced((v) => !v)}
-                className="inline-flex items-center gap-1 font-mono-num text-[11px] text-slate-600 hover:text-slate-900"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>Fine-tune ₹ / Broker Text</span>
-                {showAdvanced ? (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
+              <div className="flex items-center gap-3">
+                {(listingInput.trim() || shortlistCount > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => onQueueToBulk(listingInput, workplace)}
+                    className="inline-flex items-center gap-1 font-mono-num text-[11px] text-emerald-700 hover:underline font-medium"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Compare 5+ ({shortlistCount > 0 ? shortlistCount : "Add"})</span>
+                  </button>
                 )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  className="inline-flex items-center gap-1 font-mono-num text-[11px] text-slate-600 hover:text-slate-900"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Fine-tune ₹ / Broker Text</span>
+                  {showAdvanced ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
             </div>
 
             {showAdvanced && (
@@ -330,7 +279,7 @@ export default function SingleAuditView({
                     type="number"
                     value={rentStr}
                     onChange={(e) => setRentStr(e.target.value)}
-                    placeholder="42000"
+                    placeholder="e.g. 25000"
                     className="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs font-mono-num"
                   />
                 </div>
@@ -340,11 +289,24 @@ export default function SingleAuditView({
                   </label>
                   <input
                     type="number"
-                    value={maintStr}
+                    disabled={maintIncluded}
+                    value={maintIncluded ? "0" : maintStr}
                     onChange={(e) => setMaintStr(e.target.value)}
-                    placeholder="0 if hidden"
-                    className="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs font-mono-num"
+                    placeholder="0 if omitted"
+                    className="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs font-mono-num disabled:bg-slate-100 disabled:text-slate-400"
                   />
+                  <label className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={maintIncluded}
+                      onChange={(e) => {
+                        setMaintIncluded(e.target.checked);
+                        if (e.target.checked) setMaintStr("0");
+                      }}
+                      className="rounded border-slate-300"
+                    />
+                    <span>Included in rent</span>
+                  </label>
                 </div>
                 <div>
                   <label className="block font-mono-num text-[10px] text-slate-500 uppercase mb-1">
@@ -392,6 +354,23 @@ export default function SingleAuditView({
             </div>
           )}
         </section>
+
+        {/* Clean Empty State before any Audit is submitted */}
+        {!loading && !report && (
+          <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
+            <div className="flex items-center gap-2 font-mono-num text-[11px] text-emerald-700 uppercase font-semibold">
+              <Sparkles className="w-4 h-4" />
+              <span>Ready to Audit in {city}</span>
+            </div>
+            <h1 className="font-display text-xl font-bold text-slate-900 tracking-tight">
+              Paste a property link or locality to reveal hidden costs & neighborhood reality
+            </h1>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Even if your listing omits commute, maintenance, or nearby facilities, FlatLens automatically resolves the exact suburb coordinates in{" "}
+              <strong>{city}</strong>, fetches nearby railway/metro stations, bus stops, hospitals, schools, supermarkets, parks with walk/auto times, live Open-Meteo AQI, and monsoon flood elevation.
+            </p>
+          </section>
+        )}
 
         {/* Loading Skeleton */}
         {loading && !report && (
@@ -669,12 +648,76 @@ export default function SingleAuditView({
                   </div>
                   <div className="font-mono-num text-sm font-semibold text-slate-900">
                     {report.telemetry.nearbyHospitalCount} hosp ·{" "}
-                    {report.telemetry.nearbySchoolCount} sch
+                    {report.telemetry.nearbySchoolCount} sch ·{" "}
+                    {report.telemetry.nearbySupermarketCount ?? 0} mkt
                   </div>
                   <div className="font-mono-num text-[10px] text-slate-400 mt-1">
-                    Verified via Overpass
+                    {report.telemetry.nearbyPharmacyCount ?? 0} pharm · {report.telemetry.nearbyParkCount ?? 0} park
                   </div>
                 </div>
+              </div>
+
+              {/* Auto-Fetched Nearby Areas, Transit Timing & Amenities */}
+              <div className="mt-4 pt-4 border-t border-slate-100 space-y-3">
+                {report.telemetry.nearbyAreas && report.telemetry.nearbyAreas.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono-num text-[10px] text-slate-500 uppercase mr-1">
+                      NEARBY AREAS:
+                    </span>
+                    {report.telemetry.nearbyAreas.map((area) => (
+                      <span
+                        key={area}
+                        className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono-num text-[11px] text-slate-700"
+                      >
+                        {area}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {report.telemetry.pois && report.telemetry.pois.length > 0 && (
+                  <div>
+                    <div className="font-mono-num text-[10px] text-slate-500 uppercase mb-2">
+                      AUTO-FETCHED STATIONS, HOSPITALS & AMENITIES (WITH WALK / AUTO TIMINGS)
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {report.telemetry.pois.slice(0, 12).map((poi) => {
+                        const distText =
+                          poi.distanceMeters < 1000
+                            ? `${poi.distanceMeters} m`
+                            : `${(poi.distanceMeters / 1000).toFixed(1)} km`;
+                        const walkMin =
+                          poi.walkMinutes ??
+                          Math.max(1, Math.round(((poi.distanceMeters / 1000) / 4.5) * 60));
+                        const autoMin =
+                          poi.autoMinutes ??
+                          Math.max(2, Math.round(((poi.distanceMeters / 1000) / 18) * 60) + 1);
+                        return (
+                          <div
+                            key={poi.id}
+                            className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-slate-900 truncate">
+                                {poi.name}
+                              </div>
+                              <div className="font-mono-num text-[10px] text-slate-500">
+                                {distText} · {walkMin}m walk · {autoMin}m auto
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 px-1.5 py-0.5 rounded font-mono-num text-[9px] font-semibold uppercase ${
+                                POI_BADGE_CLASS[poi.category] || "bg-slate-100 text-slate-700"
+                              }`}
+                            >
+                              {poi.category === "metro" ? "STATION" : poi.category}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -895,20 +938,22 @@ export default function SingleAuditView({
         )}
       </div>
 
-      {/* RIGHT STICKY PANEL */}
-      {report && (
-        <aside className="lg:col-span-5 lg:sticky lg:top-20 space-y-5">
-          {/* Interactive Map Card */}
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-              <div>
-                <h2 className="font-semibold text-sm text-slate-900">
-                  Neighborhood Telemetry Map
-                </h2>
-                <p className="font-mono-num text-[10px] text-slate-500 uppercase">
-                  PROPERTY · WORKPLACE ROUTE · OVERPASS TRANSIT
-                </p>
-              </div>
+      {/* RIGHT STICKY PANEL — ALWAYS VISIBLE SO CITY MAP SWITCHING WORKS IMMEDIATELY */}
+      <aside className="lg:col-span-5 lg:sticky lg:top-20 space-y-5">
+        {/* Interactive Map Card */}
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+            <div>
+              <h2 className="font-semibold text-sm text-slate-900">
+                Neighborhood Telemetry Map
+              </h2>
+              <p className="font-mono-num text-[10px] text-slate-500 uppercase">
+                {report
+                  ? "PROPERTY · WORKPLACE ROUTE · OVERPASS TRANSIT"
+                  : `${city.toUpperCase()} · LIVE CITY MAP`}
+              </p>
+            </div>
+            {report && (
               <button
                 type="button"
                 onClick={() => setShowFloodOverlay((v) => !v)}
@@ -920,14 +965,24 @@ export default function SingleAuditView({
               >
                 Flood Basin: {showFloodOverlay ? "ON" : "OFF"}
               </button>
-            </div>
-            <NeighborhoodMap report={report} showFloodOverlay={showFloodOverlay} />
-            <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-xs text-slate-600 flex items-center justify-between">
-              <span className="truncate">{report.telemetry.floodReason}</span>
-            </div>
-          </section>
+            )}
+          </div>
+          <NeighborhoodMap
+            report={report}
+            cityCenter={CITY_MAP_CENTERS[city]}
+            showFloodOverlay={showFloodOverlay}
+          />
+          <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-xs text-slate-600 flex items-center justify-between">
+            <span className="truncate">
+              {report
+                ? report.telemetry.floodReason
+                : `Centered on ${CITY_MAP_CENTERS[city].label}. Audit any listing to auto-pin nearby stations & amenities.`}
+            </span>
+          </div>
+        </section>
 
-          {/* True Monthly Cost Breakdown */}
+        {/* True Monthly Cost Breakdown */}
+        {report && (
           <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <h2 className="font-semibold text-sm text-slate-900">True Monthly Cost</h2>
@@ -943,10 +998,23 @@ export default function SingleAuditView({
                 </span>
               </div>
               <div className="py-2.5 flex items-center justify-between">
-                <span className="text-slate-600">Society Maintenance</span>
-                <span className="font-mono-num font-medium text-rose-600">
-                  + ₹{report.monthlyCost.hiddenMaintenance.toLocaleString("en-IN")}
+                <span className="text-slate-600">
+                  Society Maintenance{" "}
+                  {report.monthlyCost.maintenanceStatus === "included"
+                    ? "(Included)"
+                    : report.monthlyCost.maintenanceStatus === "estimated_hidden"
+                    ? "(Est. Hidden)"
+                    : ""}
                 </span>
+                {report.monthlyCost.maintenanceStatus === "included" ? (
+                  <span className="font-mono-num font-medium text-emerald-700">
+                    Included (₹0)
+                  </span>
+                ) : (
+                  <span className="font-mono-num font-medium text-rose-600">
+                    + ₹{report.monthlyCost.hiddenMaintenance.toLocaleString("en-IN")}
+                  </span>
+                )}
               </div>
               <div className="py-2.5 flex items-center justify-between">
                 <span className="text-slate-600">Amortized Brokerage (/11 mo)</span>
@@ -990,8 +1058,10 @@ export default function SingleAuditView({
               </div>
             </div>
           </section>
+        )}
 
-          {/* Viral CTA + Lease cross-link */}
+        {/* Viral CTA + Lease cross-link */}
+        {report && (
           <div className="space-y-2.5">
             <button
               type="button"
@@ -1004,11 +1074,18 @@ export default function SingleAuditView({
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => onNavigateTab("bulk")}
+                onClick={() =>
+                  onQueueToBulk(
+                    listingInput.trim() || report.originalUrl || report.propertyTitle,
+                    workplace
+                  )
+                }
                 className="py-2 px-3 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg text-xs font-medium text-slate-700 flex items-center justify-center gap-1.5"
               >
                 <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Compare 5+ Flats</span>
+                <span>
+                  Compare 5+ Flats{shortlistCount > 0 ? ` (${shortlistCount})` : ""}
+                </span>
               </button>
               <button
                 type="button"
@@ -1020,8 +1097,8 @@ export default function SingleAuditView({
               </button>
             </div>
           </div>
-        </aside>
-      )}
+        )}
+      </aside>
 
       {showReceiptModal && report && (
         <TruthReceiptModal report={report} onClose={() => setShowReceiptModal(false)} />

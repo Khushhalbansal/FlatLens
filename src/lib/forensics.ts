@@ -73,14 +73,17 @@ export function analyzeBrokerClickbaitAndCosts(
   }
 
   // 3. Price & Maintenance Bait
-  const estimatedHiddenMaintenance =
-    parsed.maintenance > 0
-      ? parsed.maintenance
-      : parsed.advertisedRent >= 30000
-      ? Math.round(parsed.advertisedRent * 0.11)
-      : Math.round(parsed.advertisedRent * 0.08);
+  const estimatedHiddenMaintenance = parsed.maintenanceIncluded
+    ? 0
+    : parsed.maintenance > 0
+    ? parsed.maintenance
+    : parsed.advertisedRent >= 30000
+    ? Math.round(parsed.advertisedRent * 0.11)
+    : Math.round(parsed.advertisedRent * 0.08);
 
-  if (parsed.maintenance === 0) {
+  if (parsed.maintenanceIncluded) {
+    // Explicit "maintenance included" -> ₹0 hidden maintenance surcharge
+  } else if (parsed.maintenance === 0) {
     flags.push({
       id: "hidden-maintenance",
       category: "PRICE_BAIT",
@@ -161,7 +164,16 @@ export function analyzeBrokerClickbaitAndCosts(
   }
 
   // 5. True Monthly Cost Breakdown
-  const hiddenMaintenance = parsed.maintenance > 0 ? parsed.maintenance : estimatedHiddenMaintenance;
+  const maintenanceStatus: TrueMonthlyCost["maintenanceStatus"] = parsed.maintenanceIncluded
+    ? "included"
+    : parsed.maintenance > 0
+    ? "explicit"
+    : "estimated_hidden";
+  const hiddenMaintenance = parsed.maintenanceIncluded
+    ? 0
+    : parsed.maintenance > 0
+    ? parsed.maintenance
+    : estimatedHiddenMaintenance;
   const amortizedBrokerage = Math.round((parsed.advertisedRent * parsed.brokerageMonths) / 11);
   // Monthly commute estimate (22 working days * round-trip cost scaled by distance)
   const dailyRoundTripInr = Math.max(60, Math.min(480, Math.round(commute.distanceKm * 18 + 30)));
@@ -204,7 +216,7 @@ export function analyzeBrokerClickbaitAndCosts(
   environmentalSafety = Math.max(18, Math.min(98, environmentalSafety));
 
   let priceTransparency = 92;
-  if (parsed.maintenance === 0) priceTransparency -= 12;
+  if (!parsed.maintenanceIncluded && parsed.maintenance === 0) priceTransparency -= 12;
   if (parsed.brokerageMonths >= 1) priceTransparency -= 10;
   if (parsed.deposit >= parsed.advertisedRent * 6) priceTransparency -= 16;
   if (hiddenInflationPct > 35) priceTransparency -= 12;
@@ -251,6 +263,7 @@ export function analyzeBrokerClickbaitAndCosts(
     monthlyCost: {
       advertisedRent: parsed.advertisedRent,
       hiddenMaintenance,
+      maintenanceStatus,
       amortizedBrokerage,
       peakCommuteMonthly,
       waterTankerMonthlyAvg,
