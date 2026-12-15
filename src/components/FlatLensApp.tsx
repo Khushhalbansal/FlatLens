@@ -134,7 +134,7 @@ function FlatLensWorkspaceInner() {
     { id: "bulk", label: "Bulk Compare (5+)" },
     { id: "lease", label: "Lease Trap Scanner" },
     { id: "vault", label: "Renters Vault" },
-    { id: "extension", label: "Chrome Extension" },
+    { id: "extension", label: "Bookmarklet & Extension" },
   ];
 
   return (
