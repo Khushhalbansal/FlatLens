@@ -145,11 +145,184 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 4500): Promise<T
   }
 }
 
+function getGoogleMapsKey(): string {
+  return process.env.GOOGLE_MAPS_API_KEY?.trim() || "";
+}
+
+function buildGoogleMapsPlaceUrl(name: string, lat: number, lng: number): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name)}%20${lat.toFixed(5)},${lng.toFixed(5)}`;
+}
+
+async function fetchGoogleNearbyPlaces(
+  point: GeoPoint,
+  googleKey: string
+): Promise<NearbyPOI[]> {
+  interface GooglePlaceV1 {
+    id?: string;
+    displayName?: { text?: string };
+    location?: { latitude?: number; longitude?: number };
+    types?: string[];
+    primaryType?: string;
+    googleMapsUri?: string;
+  }
+
+  const mapGoogleTypes = (
+    primary: string | undefined,
+    types: string[] = []
+  ): NearbyPOI["category"] | null => {
+    const all = [primary || "", ...types].map((t) => t.toLowerCase());
+    if (all.some((t) => t === "subway_station" || t === "train_station" || t === "transit_station" || t === "light_rail_station")) {
+      return "metro";
+    }
+    if (all.some((t) => t === "bus_station" || t === "bus_stop")) return "bus";
+    if (all.some((t) => t === "shopping_mall")) return "mall";
+    if (all.some((t) => t === "market")) return "market";
+    if (all.some((t) => t === "supermarket" || t === "grocery_store" || t === "department_store")) {
+      return "supermarket";
+    }
+    if (all.some((t) => t === "hospital")) return "hospital";
+    if (all.some((t) => t === "pharmacy" || t === "drugstore")) return "pharmacy";
+    if (all.some((t) => t === "school" || t === "university" || t === "primary_school" || t === "secondary_school")) {
+      return "school";
+    }
+    if (all.some((t) => t === "park")) return "park";
+    return null;
+  };
+
+  const groups: Array<{ types: string[]; radius: number; maxResultCount: number }> = [
+    { types: ["train_station", "subway_station", "transit_station", "bus_station"], radius: 4200, maxResultCount: 12 },
+    { types: ["shopping_mall", "supermarket", "grocery_store", "department_store"], radius: 3600, maxResultCount: 14 },
+    { types: ["hospital", "pharmacy", "school", "park"], radius: 3200, maxResultCount: 15 },
+  ];
+
+  const results: NearbyPOI[] = [];
+  await Promise.all(
+    groups.map(async (grp) => {
+      try {
+        const res = await fetch("https://places.googleapis.com/v1/places:searchNearby", {
+          method: "POST",
+          signal: AbortSignal.timeout(4500),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": googleKey,
+            "X-Goog-FieldMask":
+              "places.id,places.displayName,places.location,places.types,places.primaryType,places.googleMapsUri",
+          },
+          body: JSON.stringify({
+            includedTypes: grp.types,
+            maxResultCount: grp.maxResultCount,
+            rankPreference: "DISTANCE",
+            locationRestriction: {
+              circle: {
+                center: { latitude: point.lat, longitude: point.lng },
+                radius: grp.radius,
+              },
+            },
+          }),
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as { places?: GooglePlaceV1[] };
+        for (const p of json.places || []) {
+          const lat = p.location?.latitude;
+          const lng = p.location?.longitude;
+          const name = p.displayName?.text?.trim();
+          if (!name || typeof lat !== "number" || typeof lng !== "number") continue;
+          const category = mapGoogleTypes(p.primaryType, p.types);
+          if (!category) continue;
+          const distanceMeters = Math.round(haversineKm(point, { lat, lng, label: "" }) * 1000);
+          results.push({
+            id: `gmaps-${category}-${p.id || Math.random().toString(36).slice(2, 7)}`,
+            name,
+            category,
+            distanceMeters,
+            walkMinutes: Math.max(1, Math.round(((distanceMeters / 1000) / 4.5) * 60)),
+            autoMinutes: Math.max(2, Math.round(((distanceMeters / 1000) / 18) * 60) + 1),
+            lat,
+            lng,
+            googleMapsUrl: p.googleMapsUri || buildGoogleMapsPlaceUrl(name, lat, lng),
+          });
+        }
+      } catch {
+        // Ignore single group failure
+      }
+    })
+  );
+
+  if (results.length > 0) return results;
+
+  // Fallback to Legacy Google Places Nearby Search if only legacy Places API is enabled on the key
+  try {
+    const legacyUrl = `https://maps.googleapis.com/maps/api/place/nearbysearch/json?location=${point.lat},${point.lng}&rankby=distance&type=transit_station&key=${encodeURIComponent(
+      googleKey
+    )}`;
+    const legacyShopUrl = `https://maps.googleapis.com/maps/api/place/nearbysearch/json?location=${point.lat},${point.lng}&rankby=distance&type=shopping_mall&key=${encodeURIComponent(
+      googleKey
+    )}`;
+    const legacyHospUrl = `https://maps.googleapis.com/maps/api/place/nearbysearch/json?location=${point.lat},${point.lng}&rankby=distance&type=hospital&key=${encodeURIComponent(
+      googleKey
+    )}`;
+    const [tr, sh, ho] = await Promise.all([
+      fetchJsonWithTimeout<{ results?: Array<{ place_id: string; name: string; types?: string[]; geometry?: { location?: { lat: number; lng: number } } }> }>(legacyUrl, 4000),
+      fetchJsonWithTimeout<{ results?: Array<{ place_id: string; name: string; types?: string[]; geometry?: { location?: { lat: number; lng: number } } }> }>(legacyShopUrl, 4000),
+      fetchJsonWithTimeout<{ results?: Array<{ place_id: string; name: string; types?: string[]; geometry?: { location?: { lat: number; lng: number } } }> }>(legacyHospUrl, 4000),
+    ]);
+    for (const [list, fallbackCat] of [
+      [tr?.results || [], "metro"] as const,
+      [sh?.results || [], "mall"] as const,
+      [ho?.results || [], "hospital"] as const,
+    ]) {
+      for (const item of list.slice(0, 6)) {
+        const lat = item.geometry?.location?.lat;
+        const lng = item.geometry?.location?.lng;
+        if (!item.name || typeof lat !== "number" || typeof lng !== "number") continue;
+        const distanceMeters = Math.round(haversineKm(point, { lat, lng, label: "" }) * 1000);
+        results.push({
+          id: `gmaps-leg-${fallbackCat}-${item.place_id}`,
+          name: item.name,
+          category: fallbackCat,
+          distanceMeters,
+          walkMinutes: Math.max(1, Math.round(((distanceMeters / 1000) / 4.5) * 60)),
+          autoMinutes: Math.max(2, Math.round(((distanceMeters / 1000) / 18) * 60) + 1),
+          lat,
+          lng,
+          googleMapsUrl: `https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(item.place_id)}`,
+        });
+      }
+    }
+  } catch {
+    // Fall through to ArcGIS/OSM fallback
+  }
+
+  return results;
+}
+
 export async function resolveExactListingPoint(
   coords: { lat: number; lng: number },
   fallbackLabel: string,
   city: CityName
 ): Promise<{ point: GeoPoint; live: boolean }> {
+  const googleKey = getGoogleMapsKey();
+  if (googleKey) {
+    const gRevUrl = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${coords.lat},${coords.lng}&key=${encodeURIComponent(
+      googleKey
+    )}`;
+    const gRev = await fetchJsonWithTimeout<{
+      status?: string;
+      results?: Array<{ formatted_address?: string }>;
+    }>(gRevUrl, 3200);
+    const addr = gRev?.results?.[0]?.formatted_address;
+    if (addr) {
+      return {
+        point: {
+          lat: coords.lat,
+          lng: coords.lng,
+          label: addr.split(",").slice(0, 3).join(", "),
+        },
+        live: true,
+      };
+    }
+  }
+
   const arcRevUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?f=json&location=${coords.lng.toFixed(5)},${coords.lat.toFixed(5)}`;
   const arcRev = await fetchJsonWithTimeout<{
     address?: {
@@ -191,6 +364,42 @@ export async function geocodeIndianPlace(
     .replace(/\b(month|available|ready\s*to\s*move|immediate|family|bachelor|bachelors|nb|nobroker|99acres|magicbricks|housing)\b/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
+
+  // 0. Prefer Google Maps Geocoding API when GOOGLE_MAPS_API_KEY is configured
+  const googleKey = getGoogleMapsKey();
+  if (googleKey) {
+    const gQuery = cleaned.toLowerCase().includes(city.toLowerCase())
+      ? `${cleaned}, India`
+      : `${cleaned}, ${city}, India`;
+    const gUrl = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(
+      gQuery
+    )}&components=country:IN&key=${encodeURIComponent(googleKey)}`;
+    const gData = await fetchJsonWithTimeout<{
+      status?: string;
+      results?: Array<{
+        formatted_address?: string;
+        geometry?: { location?: { lat: number; lng: number } };
+      }>;
+    }>(gUrl, 3800);
+    if (gData?.status === "OK" && gData.results && gData.results.length > 0) {
+      for (const item of gData.results) {
+        const lat = item.geometry?.location?.lat;
+        const lng = item.geometry?.location?.lng;
+        if (typeof lat !== "number" || typeof lng !== "number") continue;
+        const dist = haversineKm({ lat, lng, label: "" }, { lat: anchor.lat, lng: anchor.lng, label: "" });
+        if (dist <= 95) {
+          return {
+            point: {
+              lat,
+              lng,
+              label: (item.formatted_address || cleaned).split(",").slice(0, 3).join(", "),
+            },
+            live: true,
+          };
+        }
+      }
+    }
+  }
 
   // Check if query matches a high-precision known Indian hub/suburb first when we have a satellite/suburb name
   const hubMatch = KNOWN_HUBS.find((hub) => hub.pattern.test(cleaned));
@@ -319,6 +528,41 @@ export async function computeCommuteReality(
   nearestMetroName: string | null,
   nearestMetroKm: number | null
 ): Promise<CommuteReality> {
+  const googleKey = getGoogleMapsKey();
+  let distanceKm = 0;
+  let offPeakMinutes = 0;
+  let peakMinutesOverride: number | null = null;
+  let routeCoordinates: [number, number][] = [
+    [origin.lat, origin.lng],
+    [destination.lat, destination.lng],
+  ];
+  let sourceMode: CommuteReality["sourceMode"] = "HAVERSINE_ESTIMATE";
+
+  if (googleKey) {
+    const gDirUrl = `https://maps.googleapis.com/maps/api/directions/json?origin=${origin.lat},${origin.lng}&destination=${destination.lat},${destination.lng}&departure_time=now&traffic_model=best_guess&key=${encodeURIComponent(
+      googleKey
+    )}`;
+    const gDir = await fetchJsonWithTimeout<{
+      status?: string;
+      routes?: Array<{
+        legs?: Array<{
+          distance?: { value: number };
+          duration?: { value: number };
+          duration_in_traffic?: { value: number };
+        }>;
+      }>;
+    }>(gDirUrl, 4000);
+    const leg = gDir?.routes?.[0]?.legs?.[0];
+    if (gDir?.status === "OK" && leg?.distance?.value && leg?.duration?.value) {
+      distanceKm = Math.round((leg.distance.value / 1000) * 10) / 10;
+      offPeakMinutes = Math.max(4, Math.round(leg.duration.value / 60));
+      if (leg.duration_in_traffic?.value) {
+        peakMinutesOverride = Math.max(offPeakMinutes + 2, Math.round(leg.duration_in_traffic.value / 60));
+      }
+      sourceMode = "LIVE_GOOGLE_MAPS";
+    }
+  }
+
   const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${origin.lng},${origin.lat};${destination.lng},${destination.lat}?overview=full&geometries=geojson`;
   const osrm = await fetchJsonWithTimeout<{
     routes?: Array<{
@@ -328,30 +572,23 @@ export async function computeCommuteReality(
     }>;
   }>(osrmUrl, 4200);
 
-  let distanceKm = 0;
-  let offPeakMinutes = 0;
-  let routeCoordinates: [number, number][] = [
-    [origin.lat, origin.lng],
-    [destination.lat, destination.lng],
-  ];
-  let sourceMode: CommuteReality["sourceMode"] = "HAVERSINE_ESTIMATE";
-
   if (osrm?.routes && osrm.routes.length > 0) {
     const r = osrm.routes[0];
-    distanceKm = Math.round((r.distance / 1000) * 10) / 10;
-    offPeakMinutes = Math.max(4, Math.round(r.duration / 60));
+    if (distanceKm === 0) distanceKm = Math.round((r.distance / 1000) * 10) / 10;
+    if (offPeakMinutes === 0) offPeakMinutes = Math.max(4, Math.round(r.duration / 60));
     if (r.geometry?.coordinates && r.geometry.coordinates.length > 1) {
       routeCoordinates = r.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
     }
-    sourceMode = "LIVE_OSRM";
-  } else {
+    if (sourceMode === "HAVERSINE_ESTIMATE") sourceMode = "LIVE_OSRM";
+  } else if (distanceKm === 0) {
     const straightKm = haversineKm(origin, destination);
     distanceKm = Math.max(1.2, Math.round(straightKm * 1.35 * 10) / 10);
     offPeakMinutes = Math.max(6, Math.round((distanceKm / 26) * 60));
   }
 
   const multiplier = PEAK_MULTIPLIERS[city];
-  const peakMinutes = Math.max(offPeakMinutes + 4, Math.round(offPeakMinutes * multiplier));
+  const peakMinutes =
+    peakMinutesOverride ?? Math.max(offPeakMinutes + 4, Math.round(offPeakMinutes * multiplier));
   const walkingToTransitMinutes =
     nearestMetroKm !== null ? Math.max(2, Math.round((nearestMetroKm / 4.5) * 60)) : Math.round(distanceKm * 3);
 
@@ -455,7 +692,43 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     { q: "[leisure=park]", cat: "park", allowedTypes: new Set(["park", "garden", "playground"]) },
   ];
 
-  const [aqiData, elevData, arcRevData, revData, arcResults, nomSupResults] =
+  const googleKey = getGoogleMapsKey();
+  const googleRevPromise = googleKey
+    ? fetchJsonWithTimeout<{
+        status?: string;
+        results?: Array<{
+          address_components?: Array<{ long_name: string; types: string[] }>;
+        }>;
+      }>(
+        `https://maps.googleapis.com/maps/api/geocode/json?latlng=${point.lat.toFixed(5)},${point.lng.toFixed(5)}&key=${encodeURIComponent(
+          googleKey
+        )}`,
+        3400
+      )
+    : Promise.resolve(null);
+
+  const fetchArcAndNomFallback = () =>
+    Promise.all([
+      Promise.all(
+        arcGroups.map((g) => {
+          const u = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&category=${encodeURIComponent(
+            g.cats
+          )}&location=${point.lng.toFixed(5)},${point.lat.toFixed(5)}&distance=${g.distance}&maxLocations=${g.max}&outFields=PlaceName,Type,Distance`;
+          return fetchJsonWithTimeout<{ candidates?: ArcPoiCandidate[] }>(u, 4500);
+        })
+      ),
+      Promise.all(
+        nomSupplements.map((ns) => {
+          const dNom = ns.wide
+            ? vbWide
+            : `${(point.lng - 0.028).toFixed(5)},${(point.lat + 0.028).toFixed(5)},${(point.lng + 0.028).toFixed(5)},${(point.lat - 0.028).toFixed(5)}`;
+          const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(ns.q)}&bounded=1&viewbox=${dNom}&limit=5`;
+          return fetchJsonWithTimeout<NomPoiRow[]>(u, 3800);
+        })
+      ),
+    ]);
+
+  const [aqiData, elevData, arcRevData, revData, googleRevData, googlePois] =
     await Promise.all([
       fetchJsonWithTimeout<{
         current?: { us_aqi?: number; pm10?: number; pm2_5?: number };
@@ -468,22 +741,14 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
         display_name?: string;
         address?: Record<string, string>;
       }>(nomRevUrl, 3200),
-      Promise.all(
-        arcGroups.map((g) => {
-          const u = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&category=${encodeURIComponent(
-            g.cats
-          )}&location=${point.lng.toFixed(5)},${point.lat.toFixed(5)}&distance=${g.distance}&maxLocations=${g.max}&outFields=PlaceName,Type,Distance`;
-          return fetchJsonWithTimeout<{ candidates?: ArcPoiCandidate[] }>(u, 4500);
-        })
-      ),
-      Promise.all(
-        nomSupplements.map((ns) => {
-          const dNom = ns.wide ? vbWide : `${(point.lng - 0.028).toFixed(5)},${(point.lat + 0.028).toFixed(5)},${(point.lng + 0.028).toFixed(5)},${(point.lat - 0.028).toFixed(5)}`;
-          const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(ns.q)}&bounded=1&viewbox=${dNom}&limit=5`;
-          return fetchJsonWithTimeout<NomPoiRow[]>(u, 3800);
-        })
-      ),
+      googleRevPromise,
+      googleKey ? fetchGoogleNearbyPlaces(point, googleKey) : Promise.resolve([] as NearbyPOI[]),
     ]);
+
+  const [arcResults, nomSupResults] =
+    googlePois.length > 0
+      ? [[] as Array<{ candidates?: ArcPoiCandidate[] } | null>, [] as Array<NomPoiRow[] | null>]
+      : await fetchArcAndNomFallback();
 
   const aqi =
     typeof aqiData?.current?.us_aqi === "number" ? Math.round(aqiData.current.us_aqi) : null;
@@ -524,10 +789,12 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     ...poi,
     walkMinutes: Math.max(1, Math.round(((poi.distanceMeters / 1000) / 4.5) * 60)),
     autoMinutes: Math.max(2, Math.round(((poi.distanceMeters / 1000) / 18) * 60) + 1),
+    googleMapsUrl: poi.googleMapsUrl || buildGoogleMapsPlaceUrl(poi.name, poi.lat, poi.lng),
   });
 
-  const pois: NearbyPOI[] = [];
-  let hasLivePoiData = false;
+  const pois: NearbyPOI[] = [...googlePois];
+  const hasGooglePois = googlePois.length > 0;
+  let hasLivePoiData = hasGooglePois;
 
   const mapArcCategory = (typeStr: string, nameStr: string): NearbyPOI["category"] | null => {
     const t = typeStr.toLowerCase();
@@ -627,11 +894,19 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     }
   }
 
-  // Deduplicate POIs with normalized names AND spatial proximity within same category (drops "Mira Road" vs "Mire Road" dupes)
+  // Deduplicate POIs with normalized names AND spatial proximity within same category (drops "Mira Road" vs "Mire Road" & bare street-name market spam)
   const seenKeys = new Set<string>();
   const kept: NearbyPOI[] = [];
   for (const p of pois.sort((a, b) => a.distanceMeters - b.distanceMeters)) {
     if (/\b(?:travels|tourism|car rental|holidays)\b/i.test(p.name)) continue;
+    // Drop bare street names mis-tagged as markets (e.g. "Ramdev Park Road", "New Ghodbunder Road - Vimal Dairy Road")
+    if (
+      p.category === "market" &&
+      /\b(?:road|marg|street|lane)\b/i.test(p.name) &&
+      !/\b(?:market|bazaar|bazar|mandi|supermarket|mart|plaza|mall)\b/i.test(p.name)
+    ) {
+      continue;
+    }
     const normName = p.name
       .toLowerCase()
       .replace(/\b(railway|station|metro|junction|west|east|north|south|halt|co\s*op|prem|soc|ltd)\b/g, "")
@@ -650,8 +925,26 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
   }
   const dedupedPois = kept;
 
-  // Extract nearby areas/neighborhoods from Nominatim + ArcGIS reverse geocode + nearby hubs within 5.5km
+  // Extract nearby areas/neighborhoods from Google Geocoding + Nominatim + ArcGIS reverse geocode + nearby hubs
   const nearbyAreasSet = new Set<string>();
+  if (googleRevData?.results?.[0]?.address_components) {
+    for (const comp of googleRevData.results[0].address_components) {
+      if (
+        comp.types.some((t) =>
+          [
+            "sublocality_level_2",
+            "sublocality_level_1",
+            "sublocality",
+            "neighborhood",
+            "locality",
+            "postal_code",
+          ].includes(t)
+        )
+      ) {
+        nearbyAreasSet.add(comp.long_name);
+      }
+    }
+  }
   if (revData?.address) {
     for (const k of [
       "neighbourhood",
@@ -740,6 +1033,10 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     nearbyParkCount: parks.length,
     nearbyAreas: Array.from(nearbyAreasSet).slice(0, 6),
     pois: featuredPois.slice(0, 22),
-    sourceMode: aqiData || elevData || hasLivePoiData || revData ? "LIVE_OPEN_METEO_OSM" : "FALLBACK_ESTIMATE",
+    sourceMode: hasGooglePois
+      ? "LIVE_GOOGLE_MAPS"
+      : aqiData || elevData || hasLivePoiData || revData
+      ? "LIVE_OPEN_METEO_OSM"
+      : "FALLBACK_ESTIMATE",
   };
 }

@@ -13,6 +13,10 @@ const ALLOWED_PORTAL_HOSTS = new Set([
   "squareyards.com",
   "www.commonfloor.com",
   "commonfloor.com",
+  "www.google.com",
+  "google.com",
+  "maps.google.com",
+  "maps.app.goo.gl",
 ]);
 
 const CITY_HINTS: Array<{ city: CityName; patterns: RegExp }> = [
@@ -412,9 +416,28 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
     try {
       const urlObj = new URL(raw);
       originalUrl = urlObj.toString();
+
+      // Support direct Google Maps URLs containing /place/<Name>/@<lat>,<lng>
+      const gmapsCoords = raw.match(/@(\d{1,2}\.\d{3,}),(\d{1,2}\.\d{3,})/);
+      if (gmapsCoords) {
+        const gLat = Number.parseFloat(gmapsCoords[1]);
+        const gLng = Number.parseFloat(gmapsCoords[2]);
+        if (gLat >= 6 && gLat <= 38 && gLng >= 68 && gLng <= 98) {
+          exactCoords = { lat: gLat, lng: gLng };
+        }
+      }
+      const gmapsPlace = urlObj.pathname.match(/\/maps\/place\/([^/]+)/i);
+      if (gmapsPlace?.[1]) {
+        const placeName = decodeURIComponent(gmapsPlace[1]).replace(/\+/g, " ").trim();
+        if (placeName) {
+          urlDerivedTitle = placeName;
+          slugLocalityHint = placeName;
+        }
+      }
+
       const slug = cleanSlugTitle(urlObj);
-      urlDerivedTitle = slug.title;
-      slugLocalityHint = slug.localityHint;
+      if (!urlDerivedTitle) urlDerivedTitle = slug.title;
+      if (!slugLocalityHint) slugLocalityHint = slug.localityHint;
       const meta = await fetchSafeListingOgMeta(urlObj);
       if (meta.exactCoords) exactCoords = meta.exactCoords;
       if (meta.structuredLocation) structuredLocation = meta.structuredLocation;

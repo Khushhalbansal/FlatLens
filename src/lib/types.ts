@@ -38,6 +38,7 @@ export interface NearbyPOI {
   autoMinutes?: number;
   lat: number;
   lng: number;
+  googleMapsUrl?: string;
 }
 
 export interface CommuteReality {
@@ -51,7 +52,7 @@ export interface CommuteReality {
   routeSummary: string;
   chokepointWarning: string;
   routeCoordinates: [number, number][];
-  sourceMode: "LIVE_OSRM" | "HAVERSINE_ESTIMATE";
+  sourceMode: "LIVE_GOOGLE_MAPS" | "LIVE_OSRM" | "HAVERSINE_ESTIMATE";
 }
 
 export interface TelemetrySnapshot {
@@ -76,7 +77,7 @@ export interface TelemetrySnapshot {
   nearbyParkCount: number;
   nearbyAreas: string[];
   pois: NearbyPOI[];
-  sourceMode: "LIVE_OPEN_METEO_OSM" | "FALLBACK_ESTIMATE";
+  sourceMode: "LIVE_GOOGLE_MAPS" | "LIVE_OPEN_METEO_OSM" | "FALLBACK_ESTIMATE";
 }
 
 export interface ForensicFlag {

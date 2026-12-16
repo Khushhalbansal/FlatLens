@@ -411,8 +411,14 @@ export default function SingleAuditView({
                     {report.riskTier} · {report.portalSource.toUpperCase()}
                   </span>
                   <span className="font-mono-num text-[11px] text-slate-500">
-                    {report.commute.sourceMode === "LIVE_OSRM" ? "LIVE OSRM + " : ""}
-                    {report.telemetry.sourceMode === "LIVE_OPEN_METEO_OSM"
+                    {report.commute.sourceMode === "LIVE_GOOGLE_MAPS"
+                      ? "GOOGLE ROUTES + "
+                      : report.commute.sourceMode === "LIVE_OSRM"
+                      ? "LIVE OSRM + "
+                      : ""}
+                    {report.telemetry.sourceMode === "LIVE_GOOGLE_MAPS"
+                      ? "LIVE GOOGLE PLACES / AQI / ELEVATION"
+                      : report.telemetry.sourceMode === "LIVE_OPEN_METEO_OSM"
                       ? "LIVE AQI / ELEVATION / OSM"
                       : "HYBRID ESTIMATE"}
                   </span>
@@ -691,26 +697,37 @@ export default function SingleAuditView({
                         const autoMin =
                           poi.autoMinutes ??
                           Math.max(2, Math.round(((poi.distanceMeters / 1000) / 18) * 60) + 1);
+                        const gUrl =
+                          poi.googleMapsUrl ||
+                          `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                            poi.name
+                          )}%20${poi.lat.toFixed(5)},${poi.lng.toFixed(5)}`;
                         return (
-                          <div
+                          <a
                             key={poi.id}
-                            className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2"
+                            href={gUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Open in Google Maps"
+                            className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-slate-100/80 transition-colors flex items-center justify-between gap-2 group"
                           >
                             <div className="min-w-0">
-                              <div className="text-xs font-medium text-slate-900 truncate">
-                                {poi.name}
+                              <div className="text-xs font-medium text-slate-900 truncate flex items-center gap-1">
+                                <span className="truncate">{poi.name}</span>
+                                <ExternalLink className="w-2.5 h-2.5 text-slate-400 opacity-0 group-hover:opacity-100 shrink-0" />
                               </div>
                               <div className="font-mono-num text-[10px] text-slate-500">
                                 {distText} · {walkMin}m walk · {autoMin}m auto
                               </div>
                             </div>
                             <span
-                              className={`shrink-0 px-1.5 py-0.5 rounded font-mono-num text-[9px] font-semibold uppercase ${POI_BADGE_CLASS[poi.category] || "bg-slate-100 text-slate-700"
-                                }`}
+                              className={`shrink-0 px-1.5 py-0.5 rounded font-mono-num text-[9px] font-semibold uppercase ${
+                                POI_BADGE_CLASS[poi.category] || "bg-slate-100 text-slate-700"
+                              }`}
                             >
                               {poi.category === "metro" ? "STATION" : poi.category}
                             </span>
-                          </div>
+                          </a>
                         );
                       })}
                     </div>
@@ -966,12 +983,35 @@ export default function SingleAuditView({
             cityCenter={CITY_MAP_CENTERS[city]}
             showFloodOverlay={showFloodOverlay}
           />
-          <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-xs text-slate-600 flex items-center justify-between">
+          <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
             <span className="truncate">
               {report
                 ? report.telemetry.floodReason
                 : `Centered on ${CITY_MAP_CENTERS[city].label}. Audit any listing to auto-pin nearby stations & amenities.`}
             </span>
+            {report && (
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={`https://www.google.com/maps/search/?api=1&query=${report.propertyPoint.lat},${report.propertyPoint.lng}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-mono-num text-[11px] font-medium text-emerald-700 hover:underline"
+                >
+                  <span>Verify Pin in Google Maps</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+                <span className="text-slate-300">|</span>
+                <a
+                  href={`https://www.google.com/maps/dir/?api=1&origin=${report.propertyPoint.lat},${report.propertyPoint.lng}&destination=${report.workplacePoint.lat},${report.workplacePoint.lng}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-mono-num text-[11px] font-medium text-slate-700 hover:underline"
+                >
+                  <span>Route</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            )}
           </div>
         </section>
 
