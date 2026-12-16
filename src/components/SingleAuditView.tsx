@@ -84,10 +84,12 @@ const CITY_WORKPLACE_HINTS: Record<CityName, string> = {
 const POI_BADGE_CLASS: Record<string, string> = {
   metro: "bg-slate-900 text-white",
   bus: "bg-sky-50 text-sky-800 border border-sky-200",
+  mall: "bg-fuchsia-50 text-fuchsia-800 border border-fuchsia-200",
+  market: "bg-orange-50 text-orange-800 border border-orange-200",
+  supermarket: "bg-amber-50 text-amber-800 border border-amber-200",
   hospital: "bg-rose-50 text-rose-800 border border-rose-200",
   pharmacy: "bg-pink-50 text-pink-800 border border-pink-200",
   school: "bg-violet-50 text-violet-800 border border-violet-200",
-  supermarket: "bg-amber-50 text-amber-800 border border-amber-200",
   park: "bg-emerald-50 text-emerald-800 border border-emerald-200",
 };
 
@@ -649,10 +651,12 @@ export default function SingleAuditView({
                   <div className="font-mono-num text-sm font-semibold text-slate-900">
                     {report.telemetry.nearbyHospitalCount} hosp ·{" "}
                     {report.telemetry.nearbySchoolCount} sch ·{" "}
-                    {report.telemetry.nearbySupermarketCount ?? 0} mkt
+                    {(report.telemetry.nearbySupermarketCount ?? 0) +
+                      (report.telemetry.nearbyMarketCount ?? 0)}{" "}
+                    mkt
                   </div>
                   <div className="font-mono-num text-[10px] text-slate-400 mt-1">
-                    {report.telemetry.nearbyPharmacyCount ?? 0} pharm · {report.telemetry.nearbyParkCount ?? 0} park
+                    {report.telemetry.nearbyMallCount ?? 0} malls · {report.telemetry.nearbyPharmacyCount ?? 0} pharm · {report.telemetry.nearbyParkCount ?? 0} park
                   </div>
                 </div>
               </div>
@@ -678,10 +682,10 @@ export default function SingleAuditView({
                 {report.telemetry.pois && report.telemetry.pois.length > 0 && (
                   <div>
                     <div className="font-mono-num text-[10px] text-slate-500 uppercase mb-2">
-                      AUTO-FETCHED STATIONS, HOSPITALS & AMENITIES (WITH WALK / AUTO TIMINGS)
+                      AUTO-FETCHED STATIONS, MALLS, MARKETS & AMENITIES (WALK / AUTO TIMINGS)
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {report.telemetry.pois.slice(0, 12).map((poi) => {
+                      {report.telemetry.pois.slice(0, 18).map((poi) => {
                         const distText =
                           poi.distanceMeters < 1000
                             ? `${poi.distanceMeters} m`

@@ -349,48 +349,58 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     .join(",");
   const elevUrl = `https://api.open-meteo.com/v1/elevation?latitude=${elevLats}&longitude=${elevLngs}`;
 
-  // 2. Live nearby Metro/Rail/Bus/Hospitals/Pharmacy/Schools/Supermarkets/Parks via OSM Overpass + Reverse Geocode for nearby areas
-  // Combine tag filters to run ~3x faster on Overpass India tiles
-  const overpassQuery = `[out:json][timeout:4];(nwr["station"="subway"](around:2800,${point.lat},${point.lng});nwr["railway"~"station|halt"](around:2800,${point.lat},${point.lng});nwr["amenity"~"hospital|pharmacy|school|bus_station"](around:2400,${point.lat},${point.lng});nwr["shop"="supermarket"](around:2200,${point.lat},${point.lng});nwr["leisure"="park"](around:1600,${point.lat},${point.lng}););out center 45;`;
-  const overpassUrl = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(overpassQuery)}`;
+  // 2. Live nearby Metro/Rail/Bus/Malls/Markets/Supermarkets/Hospitals/Schools/Parks via Nominatim bounded viewbox POI search + Reverse Geocode
+  const d = 0.032; // ~3.5km bounding box for daily amenities
+  const dWide = 0.045; // ~5km bounding box for rail/metro stations & shopping malls
+  const vb = `${(point.lng - d).toFixed(5)},${(point.lat + d).toFixed(5)},${(point.lng + d).toFixed(5)},${(point.lat - d).toFixed(5)}`;
+  const vbWide = `${(point.lng - dWide).toFixed(5)},${(point.lat + dWide).toFixed(5)},${(point.lng + dWide).toFixed(5)},${(point.lat - dWide).toFixed(5)}`;
   const revGeoUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${point.lat.toFixed(5)}&lon=${point.lng.toFixed(5)}&zoom=15&addressdetails=1`;
 
-  const [aqiData, elevData, osmData, revData] = await Promise.all([
+  interface NomPoiRow {
+    osm_id?: number;
+    place_id?: number;
+    lat: string;
+    lon: string;
+    name?: string;
+    display_name?: string;
+    category?: string;
+    class?: string;
+    type?: string;
+  }
+
+  const poiQueries: Array<{
+    q: string;
+    cat: NearbyPOI["category"];
+    wide?: boolean;
+    limit?: number;
+    allowedTypes: Set<string>;
+  }> = [
+    { q: "[railway=station]", cat: "metro", wide: true, limit: 6, allowedTypes: new Set(["station", "halt", "subway", "subway_entrance"]) },
+    { q: "[station=subway]", cat: "metro", wide: true, limit: 6, allowedTypes: new Set(["station", "subway", "halt", "subway_entrance"]) },
+    { q: "[highway=bus_stop]", cat: "bus", limit: 5, allowedTypes: new Set(["bus_stop", "bus_station", "platform"]) },
+    { q: "[shop=mall]", cat: "mall", wide: true, limit: 5, allowedTypes: new Set(["mall", "department_store", "commercial", "retail"]) },
+    { q: "[amenity=marketplace]", cat: "market", limit: 5, allowedTypes: new Set(["marketplace", "market"]) },
+    { q: "[shop=supermarket]", cat: "supermarket", limit: 6, allowedTypes: new Set(["supermarket", "convenience", "grocery", "department_store"]) },
+    { q: "[amenity=hospital]", cat: "hospital", wide: true, limit: 5, allowedTypes: new Set(["hospital", "clinic"]) },
+    { q: "[amenity=pharmacy]", cat: "pharmacy", limit: 5, allowedTypes: new Set(["pharmacy", "chemist"]) },
+    { q: "[amenity=school]", cat: "school", limit: 6, allowedTypes: new Set(["school", "college", "university", "kindergarten"]) },
+    { q: "[leisure=park]", cat: "park", limit: 5, allowedTypes: new Set(["park", "garden", "playground", "recreation_ground"]) },
+  ];
+
+  const [aqiData, elevData, revData, ...nomPoiResults] = await Promise.all([
     fetchJsonWithTimeout<{
       current?: { us_aqi?: number; pm10?: number; pm2_5?: number };
     }>(aqiUrl, 3400),
     fetchJsonWithTimeout<{ elevation?: number[] }>(elevUrl, 3400),
     fetchJsonWithTimeout<{
-      elements?: Array<{
-        id: number;
-        lat?: number;
-        lon?: number;
-        center?: { lat: number; lon: number };
-        tags?: {
-          name?: string;
-          station?: string;
-          railway?: string;
-          highway?: string;
-          amenity?: string;
-          shop?: string;
-          leisure?: string;
-        };
-      }>;
-    }>(overpassUrl, 4500),
-    fetchJsonWithTimeout<{
       display_name?: string;
       address?: Record<string, string>;
-    }>(revGeoUrl, 3200),
+    }>(revGeoUrl, 3500),
+    ...poiQueries.map((pq) => {
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(pq.q)}&bounded=1&viewbox=${pq.wide ? vbWide : vb}&limit=${pq.limit ?? 5}`;
+      return fetchJsonWithTimeout<NomPoiRow[]>(url, 4200);
+    }),
   ]);
-
-  let resolvedOsm = osmData;
-  if (!resolvedOsm?.elements || resolvedOsm.elements.length === 0) {
-    const mirrorUrl = `https://overpass.kumi.systems/api/interpreter?data=${encodeURIComponent(overpassQuery)}`;
-    const mirrorOsm = await fetchJsonWithTimeout<typeof osmData>(mirrorUrl, 4000);
-    if (mirrorOsm?.elements && mirrorOsm.elements.length > 0) {
-      resolvedOsm = mirrorOsm;
-    }
-  }
 
   const aqi =
     typeof aqiData?.current?.us_aqi === "number" ? Math.round(aqiData.current.us_aqi) : null;
@@ -434,58 +444,53 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
   });
 
   const pois: NearbyPOI[] = [];
-  if (resolvedOsm?.elements) {
-    for (const el of resolvedOsm.elements) {
-      const lat = el.lat ?? el.center?.lat;
-      const lon = el.lon ?? el.center?.lon;
-      if (!lat || !lon) continue;
-      const distKm = haversineKm(point, { lat, lng: lon, label: "" });
-      const distanceMeters = Math.round(distKm * 1000);
-      let category: NearbyPOI["category"] | null = null;
-      if (el.tags?.station === "subway" || el.tags?.railway === "station" || el.tags?.railway === "halt") {
-        category = "metro";
-      } else if (el.tags?.amenity === "bus_station" || el.tags?.highway === "bus_stop") {
-        category = "bus";
-      } else if (el.tags?.amenity === "hospital") {
-        category = "hospital";
-      } else if (el.tags?.amenity === "pharmacy") {
-        category = "pharmacy";
-      } else if (el.tags?.amenity === "school") {
-        category = "school";
-      } else if (el.tags?.shop === "supermarket") {
-        category = "supermarket";
-      } else if (el.tags?.leisure === "park") {
-        category = "park";
+  let hasLivePoiData = false;
+
+  nomPoiResults.forEach((rows, idx) => {
+    const spec = poiQueries[idx];
+    if (!Array.isArray(rows) || rows.length === 0) return;
+    hasLivePoiData = true;
+    for (const row of rows) {
+      const lat = Number.parseFloat(row.lat);
+      const lng = Number.parseFloat(row.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+
+      const rowType = (row.type || "").toLowerCase();
+      const rowCat = (row.category || row.class || "").toLowerCase();
+      // Reject stray roads/suburbs when Nominatim falls back to text matching a highway name
+      if (!spec.allowedTypes.has(rowType) && !(spec.cat === "metro" && rowCat === "railway")) {
+        continue;
       }
-      if (!category) continue;
-      // Skip unnamed generic bus stops to keep the list crisp
-      if (category === "bus" && !el.tags?.name) continue;
-      const fallbackNames: Record<NearbyPOI["category"], string> = {
-        metro: "Metro / Rail Station",
-        bus: "Bus Stop / Transit",
-        hospital: "Hospital",
-        pharmacy: "Pharmacy / Medical Store",
-        school: "School",
-        supermarket: "Supermarket / Mart",
-        park: "Public Park",
-      };
+
+      const rawName = (row.name || row.display_name?.split(",")[0] || "").trim();
+      if (!rawName || rawName.length < 2) continue;
+
+      const distKm = haversineKm(point, { lat, lng, label: "" });
+      const distanceMeters = Math.round(distKm * 1000);
+      if (distanceMeters > 5500) continue;
+
+      const labelSuffix =
+        spec.cat === "metro" && !/station|metro|rail|halt/i.test(rawName)
+          ? " Station"
+          : "";
+
       pois.push(
         withTravelTimes({
-          id: `${category}-${el.id}`,
-          name: el.tags?.name || fallbackNames[category],
-          category,
+          id: `${spec.cat}-${row.osm_id || row.place_id || Math.random().toString(36).slice(2, 7)}`,
+          name: `${rawName}${labelSuffix}`,
+          category: spec.cat,
           distanceMeters,
           lat,
-          lng: lon,
+          lng,
         })
       );
     }
-  }
+  });
 
-  // Augment from regional POI anchors within 3.8km when Overpass drops or misses key categories
+  // Augment from regional POI anchors within 3.8km when a key category returned fewer than 2 hits
   for (const fb of REGIONAL_POIS) {
     const distMeters = Math.round(haversineKm(point, { lat: fb.lat, lng: fb.lng, label: "" }) * 1000);
-    if (distMeters <= 3800 && !pois.some((p) => p.category === fb.category && p.name.toLowerCase() === fb.name.toLowerCase())) {
+    if (distMeters <= 3800 && !pois.some((p) => p.category === fb.category && p.name.toLowerCase().includes(fb.name.split(" ")[0].toLowerCase()))) {
       const catCount = pois.filter((p) => p.category === fb.category).length;
       if (catCount < 2) {
         pois.push(withTravelTimes({ ...fb, distanceMeters: distMeters }));
@@ -535,15 +540,27 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
   const hospitals = dedupedPois.filter((p) => p.category === "hospital");
   const schools = dedupedPois.filter((p) => p.category === "school");
   const supermarkets = dedupedPois.filter((p) => p.category === "supermarket");
+  const malls = dedupedPois.filter((p) => p.category === "mall");
+  const markets = dedupedPois.filter((p) => p.category === "market");
   const pharmacies = dedupedPois.filter((p) => p.category === "pharmacy");
   const parks = dedupedPois.filter((p) => p.category === "park");
   const buses = dedupedPois.filter((p) => p.category === "bus");
 
   const nearestMetro = metros[0] ?? buses[0] ?? null;
 
-  // Keep a balanced top selection across categories so every amenity type appears in the map & cards
+  // Keep a balanced top selection across ALL categories so stations, malls, markets, hospitals & schools always surface
   const featuredPois: NearbyPOI[] = [];
-  for (const group of [metros.slice(0, 4), buses.slice(0, 3), hospitals.slice(0, 3), supermarkets.slice(0, 3), pharmacies.slice(0, 2), schools.slice(0, 3), parks.slice(0, 2)]) {
+  for (const group of [
+    metros.slice(0, 3),
+    buses.slice(0, 2),
+    malls.slice(0, 3),
+    markets.slice(0, 2),
+    supermarkets.slice(0, 3),
+    hospitals.slice(0, 3),
+    pharmacies.slice(0, 2),
+    schools.slice(0, 2),
+    parks.slice(0, 2),
+  ]) {
     featuredPois.push(...group);
   }
   featuredPois.sort((a, b) => a.distanceMeters - b.distanceMeters);
@@ -564,10 +581,12 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     nearbyHospitalCount: hospitals.length,
     nearbySchoolCount: schools.length,
     nearbySupermarketCount: supermarkets.length,
+    nearbyMallCount: malls.length,
+    nearbyMarketCount: markets.length,
     nearbyPharmacyCount: pharmacies.length,
     nearbyParkCount: parks.length,
     nearbyAreas: Array.from(nearbyAreasSet).slice(0, 6),
-    pois: featuredPois.slice(0, 20),
-    sourceMode: aqiData || elevData || osmData || revData ? "LIVE_OPEN_METEO_OSM" : "FALLBACK_ESTIMATE",
+    pois: featuredPois.slice(0, 22),
+    sourceMode: aqiData || elevData || hasLivePoiData || revData ? "LIVE_OPEN_METEO_OSM" : "FALLBACK_ESTIMATE",
   };
 }

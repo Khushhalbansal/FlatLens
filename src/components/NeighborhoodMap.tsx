@@ -21,10 +21,12 @@ const POI_STYLE: Record<
 > = {
   metro: { color: "#0F172A", tag: "RAIL / METRO" },
   bus: { color: "#0369A1", tag: "BUS STOP" },
+  mall: { color: "#C026D3", tag: "SHOPPING MALL" },
+  market: { color: "#EA580C", tag: "LOCAL MARKET" },
+  supermarket: { color: "#D97706", tag: "SUPERMARKET" },
   hospital: { color: "#DC2626", tag: "HOSPITAL" },
   pharmacy: { color: "#E11D48", tag: "PHARMACY" },
   school: { color: "#7C3AED", tag: "SCHOOL" },
-  supermarket: { color: "#D97706", tag: "SUPERMARKET" },
   park: { color: "#059669", tag: "PARK" },
 };
 
@@ -205,7 +207,7 @@ export default function NeighborhoodMap({
           .addTo(group);
       }
 
-      for (const poi of telemetry.pois.slice(0, 16)) {
+      for (const poi of telemetry.pois.slice(0, 20)) {
         const meta = POI_STYLE[poi.category] || { color: "#64748B", tag: poi.category.toUpperCase() };
         const walkLabel = poi.walkMinutes ? ` · ${poi.walkMinutes}m walk` : "";
         L.circleMarker([poi.lat, poi.lng], {

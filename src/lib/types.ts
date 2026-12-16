@@ -23,7 +23,16 @@ export interface GeoPoint {
 export interface NearbyPOI {
   id: string;
   name: string;
-  category: "metro" | "bus" | "hospital" | "pharmacy" | "school" | "supermarket" | "park";
+  category:
+    | "metro"
+    | "bus"
+    | "hospital"
+    | "pharmacy"
+    | "school"
+    | "supermarket"
+    | "mall"
+    | "market"
+    | "park";
   distanceMeters: number;
   walkMinutes?: number;
   autoMinutes?: number;
@@ -61,6 +70,8 @@ export interface TelemetrySnapshot {
   nearbyHospitalCount: number;
   nearbySchoolCount: number;
   nearbySupermarketCount: number;
+  nearbyMallCount: number;
+  nearbyMarketCount: number;
   nearbyPharmacyCount: number;
   nearbyParkCount: number;
   nearbyAreas: string[];
