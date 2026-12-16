@@ -1189,18 +1189,18 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
 
   const nearestMetro = metros[0] ?? buses[0] ?? null;
 
-  // Keep a balanced top selection across ALL categories so stations, malls, markets, hospitals & schools always surface
+  // Keep a balanced top selection across ALL categories so dropdown clusters have rich real places
   const featuredPois: NearbyPOI[] = [];
   for (const group of [
-    metros.slice(0, 3),
-    buses.slice(0, 2),
-    malls.slice(0, 3),
-    markets.slice(0, 2),
-    supermarkets.slice(0, 3),
-    hospitals.slice(0, 3),
-    pharmacies.slice(0, 2),
-    schools.slice(0, 2),
-    parks.slice(0, 2),
+    metros.slice(0, 6),
+    buses.slice(0, 4),
+    malls.slice(0, 5),
+    markets.slice(0, 4),
+    supermarkets.slice(0, 5),
+    hospitals.slice(0, 5),
+    pharmacies.slice(0, 4),
+    schools.slice(0, 4),
+    parks.slice(0, 4),
   ]) {
     featuredPois.push(...group);
   }
@@ -1227,7 +1227,7 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     nearbyPharmacyCount: pharmacies.length,
     nearbyParkCount: parks.length,
     nearbyAreas: Array.from(nearbyAreasSet).slice(0, 6),
-    pois: featuredPois.slice(0, 22),
+    pois: featuredPois.slice(0, 36),
     sourceMode: hasGooglePois
       ? "LIVE_GOOGLE_MAPS"
       : aqiData || elevData || hasLivePoiData || revData

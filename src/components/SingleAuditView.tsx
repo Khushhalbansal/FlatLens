@@ -120,6 +120,7 @@ export default function SingleAuditView({
 
   const [showFloodOverlay, setShowFloodOverlay] = useState(false);
   const [refinePinMode, setRefinePinMode] = useState(false);
+  const [openPoiGroup, setOpenPoiGroup] = useState<string | null>(null);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [photos, setPhotos] = useState<PhotoForensicReport[]>([]);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -670,9 +671,22 @@ export default function SingleAuditView({
                   </div>
                 </div>
 
-                <div className="p-3 rounded-lg border border-slate-200 bg-white">
-                  <div className="font-mono-num text-[10px] text-slate-500 uppercase mb-1">
-                    NEARBY TRANSIT
+                <button
+                  type="button"
+                  onClick={() => setOpenPoiGroup((prev) => (prev === "transit" ? null : "transit"))}
+                  className={`p-3 rounded-lg border text-left transition-colors ${
+                    openPoiGroup === "transit"
+                      ? "border-slate-900 bg-slate-50"
+                      : "border-slate-200 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <div className="font-mono-num text-[10px] text-slate-500 uppercase mb-1 flex items-center justify-between">
+                    <span>NEARBY TRANSIT</span>
+                    <ChevronDown
+                      className={`w-3 h-3 text-slate-400 transition-transform ${
+                        openPoiGroup === "transit" ? "rotate-180 text-slate-900" : ""
+                      }`}
+                    />
                   </div>
                   <div className="font-mono-num text-sm font-semibold text-slate-900 flex items-center gap-1">
                     <TrainFront className="w-3.5 h-3.5 text-slate-500" />
@@ -681,28 +695,46 @@ export default function SingleAuditView({
                   <div className="font-mono-num text-[10px] text-slate-400 mt-1 truncate">
                     {report.telemetry.nearestMetroName
                       ? `${report.telemetry.nearestMetroName} (${report.telemetry.nearestMetroKm} km)`
-                      : "Check bus / auto feed"}
+                      : "Click to view transit"}
                   </div>
-                </div>
+                </button>
 
                 <div className="p-3 rounded-lg border border-slate-200 bg-white">
                   <div className="font-mono-num text-[10px] text-slate-500 uppercase mb-1">
-                    CIVIC RADIUS (2.5 KM)
+                    CIVIC RADIUS (CLICK TO FILTER)
                   </div>
-                  <div className="font-mono-num text-sm font-semibold text-slate-900">
-                    {report.telemetry.nearbyHospitalCount} hosp ·{" "}
-                    {report.telemetry.nearbySchoolCount} sch ·{" "}
-                    {(report.telemetry.nearbySupermarketCount ?? 0) +
-                      (report.telemetry.nearbyMarketCount ?? 0)}{" "}
-                    mkt
-                  </div>
-                  <div className="font-mono-num text-[10px] text-slate-400 mt-1">
-                    {report.telemetry.nearbyMallCount ?? 0} malls · {report.telemetry.nearbyPharmacyCount ?? 0} pharm · {report.telemetry.nearbyParkCount ?? 0} park
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {[
+                      { key: "hospital", label: `${report.telemetry.nearbyHospitalCount} hosp` },
+                      { key: "school", label: `${report.telemetry.nearbySchoolCount} sch` },
+                      {
+                        key: "market",
+                        label: `${(report.telemetry.nearbySupermarketCount ?? 0) + (report.telemetry.nearbyMarketCount ?? 0)} mkt`,
+                      },
+                      { key: "mall", label: `${report.telemetry.nearbyMallCount ?? 0} malls` },
+                      { key: "pharmacy", label: `${report.telemetry.nearbyPharmacyCount ?? 0} pharm` },
+                      { key: "park", label: `${report.telemetry.nearbyParkCount ?? 0} park` },
+                    ].map((chip) => (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        onClick={() =>
+                          setOpenPoiGroup((prev) => (prev === chip.key ? null : chip.key))
+                        }
+                        className={`px-1.5 py-0.5 rounded font-mono-num text-[10px] border transition-colors ${
+                          openPoiGroup === chip.key
+                            ? "bg-slate-900 text-white border-slate-900"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>
 
-              {/* Auto-Fetched Nearby Areas, Transit Timing & Amenities */}
+              {/* Clustered Category Dropdowns (replaces cluttered ungrouped wall of cards) */}
               <div className="mt-4 pt-4 border-t border-slate-100 space-y-3">
                 {report.telemetry.nearbyAreas && report.telemetry.nearbyAreas.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -720,59 +752,196 @@ export default function SingleAuditView({
                   </div>
                 )}
 
-                {report.telemetry.pois && report.telemetry.pois.length > 0 && (
-                  <div>
-                    <div className="font-mono-num text-[10px] text-slate-500 uppercase mb-2">
-                      AUTO-FETCHED STATIONS, MALLS, MARKETS & AMENITIES (WALK / AUTO TIMINGS)
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {report.telemetry.pois.slice(0, 18).map((poi) => {
-                        const distText =
-                          poi.distanceMeters < 1000
-                            ? `${poi.distanceMeters} m`
-                            : `${(poi.distanceMeters / 1000).toFixed(1)} km`;
-                        const walkMin =
-                          poi.walkMinutes ??
-                          Math.max(1, Math.round(((poi.distanceMeters / 1000) / 4.5) * 60));
-                        const autoMin =
-                          poi.autoMinutes ??
-                          Math.max(2, Math.round(((poi.distanceMeters / 1000) / 18) * 60) + 1);
-                        const gUrl =
-                          poi.googleMapsUrl ||
-                          `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                            poi.name
-                          )}%20${poi.lat.toFixed(5)},${poi.lng.toFixed(5)}`;
-                        return (
-                          <a
-                            key={poi.id}
-                            href={gUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            title="Open in Google Maps"
-                            className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-slate-100/80 transition-colors flex items-center justify-between gap-2 group"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-xs font-medium text-slate-900 truncate flex items-center gap-1">
-                                <span className="truncate">{poi.name}</span>
-                                <ExternalLink className="w-2.5 h-2.5 text-slate-400 opacity-0 group-hover:opacity-100 shrink-0" />
-                              </div>
-                              <div className="font-mono-num text-[10px] text-slate-500">
-                                {distText} · {walkMin}m walk · {autoMin}m auto
-                              </div>
-                            </div>
-                            <span
-                              className={`shrink-0 px-1.5 py-0.5 rounded font-mono-num text-[9px] font-semibold uppercase ${
-                                POI_BADGE_CLASS[poi.category] || "bg-slate-100 text-slate-700"
-                              }`}
+                {report.telemetry.pois &&
+                  report.telemetry.pois.length > 0 &&
+                  (() => {
+                    const poiGroups = [
+                      {
+                        id: "transit",
+                        title: "Stations & Bus Stops",
+                        badge: "TRANSIT",
+                        badgeClass: "bg-slate-900 text-white",
+                        items: report.telemetry.pois.filter(
+                          (p) => p.category === "metro" || p.category === "bus"
+                        ),
+                      },
+                      {
+                        id: "hospital",
+                        title: "Hospitals & Clinics",
+                        badge: "HOSPITAL",
+                        badgeClass: POI_BADGE_CLASS.hospital,
+                        items: report.telemetry.pois.filter((p) => p.category === "hospital"),
+                      },
+                      {
+                        id: "mall",
+                        title: "Malls & Shopping Centers",
+                        badge: "MALL",
+                        badgeClass: POI_BADGE_CLASS.mall,
+                        items: report.telemetry.pois.filter((p) => p.category === "mall"),
+                      },
+                      {
+                        id: "market",
+                        title: "Markets & Supermarkets",
+                        badge: "MARKET",
+                        badgeClass: POI_BADGE_CLASS.supermarket,
+                        items: report.telemetry.pois.filter(
+                          (p) => p.category === "supermarket" || p.category === "market"
+                        ),
+                      },
+                      {
+                        id: "pharmacy",
+                        title: "Pharmacies & Chemists",
+                        badge: "PHARMACY",
+                        badgeClass: POI_BADGE_CLASS.pharmacy,
+                        items: report.telemetry.pois.filter((p) => p.category === "pharmacy"),
+                      },
+                      {
+                        id: "school",
+                        title: "Schools & Colleges",
+                        badge: "SCHOOL",
+                        badgeClass: POI_BADGE_CLASS.school,
+                        items: report.telemetry.pois.filter((p) => p.category === "school"),
+                      },
+                      {
+                        id: "park",
+                        title: "Parks & Grounds",
+                        badge: "PARK",
+                        badgeClass: POI_BADGE_CLASS.park,
+                        items: report.telemetry.pois.filter((p) => p.category === "park"),
+                      },
+                    ].filter((g) => g.items.length > 0);
+
+                    const activeGroup = poiGroups.find((g) => g.id === openPoiGroup) || null;
+
+                    return (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono-num text-[10px] text-slate-500 uppercase">
+                            NEARBY PLACES BY CATEGORY (SELECT A BOX TO EXPAND)
+                          </span>
+                          {activeGroup && (
+                            <button
+                              type="button"
+                              onClick={() => setOpenPoiGroup(null)}
+                              className="font-mono-num text-[10px] text-slate-600 hover:text-slate-900 underline"
                             >
-                              {poi.category === "metro" ? "STATION" : poi.category}
-                            </span>
-                          </a>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
+                              Collapse
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {poiGroups.map((grp) => {
+                            const isOpen = openPoiGroup === grp.id;
+                            const nearest = grp.items[0];
+                            const nearestDist =
+                              nearest.distanceMeters < 1000
+                                ? `${nearest.distanceMeters} m`
+                                : `${(nearest.distanceMeters / 1000).toFixed(1)} km`;
+                            const nearestWalk =
+                              nearest.walkMinutes ??
+                              Math.max(1, Math.round(((nearest.distanceMeters / 1000) / 4.5) * 60));
+
+                            return (
+                              <button
+                                key={grp.id}
+                                type="button"
+                                onClick={() => setOpenPoiGroup(isOpen ? null : grp.id)}
+                                className={`px-3 py-2.5 rounded-lg border text-left transition-colors flex items-center justify-between gap-2 ${
+                                  isOpen
+                                    ? "border-slate-900 bg-slate-900 text-white"
+                                    : "border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-slate-900"
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs font-semibold truncate">{grp.title}</span>
+                                    <span
+                                      className={`px-1.5 py-0.2 rounded font-mono-num text-[10px] font-bold ${
+                                        isOpen
+                                          ? "bg-white/20 text-white"
+                                          : "bg-white border border-slate-200 text-slate-700"
+                                      }`}
+                                    >
+                                      {grp.items.length}
+                                    </span>
+                                  </div>
+                                  <div
+                                    className={`font-mono-num text-[10px] truncate mt-0.5 ${
+                                      isOpen ? "text-slate-300" : "text-slate-500"
+                                    }`}
+                                  >
+                                    Nearest: {nearest.name} · {nearestDist} ({nearestWalk}m walk)
+                                  </div>
+                                </div>
+                                {isOpen ? (
+                                  <ChevronUp className="w-4 h-4 shrink-0 text-white" />
+                                ) : (
+                                  <ChevronDown className="w-4 h-4 shrink-0 text-slate-400" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {activeGroup && (
+                          <div className="rounded-lg border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden">
+                            <div className="px-3.5 py-2 bg-slate-50 flex items-center justify-between">
+                              <span className="font-mono-num text-[11px] font-semibold text-slate-800 uppercase">
+                                {activeGroup.title} ({activeGroup.items.length})
+                              </span>
+                              <span className="font-mono-num text-[10px] text-slate-500">
+                                Click any place to verify on Google Maps
+                              </span>
+                            </div>
+                            {activeGroup.items.map((poi) => {
+                              const distText =
+                                poi.distanceMeters < 1000
+                                  ? `${poi.distanceMeters} m`
+                                  : `${(poi.distanceMeters / 1000).toFixed(1)} km`;
+                              const walkMin =
+                                poi.walkMinutes ??
+                                Math.max(1, Math.round(((poi.distanceMeters / 1000) / 4.5) * 60));
+                              const autoMin =
+                                poi.autoMinutes ??
+                                Math.max(2, Math.round(((poi.distanceMeters / 1000) / 18) * 60) + 1);
+                              const gUrl =
+                                poi.googleMapsUrl ||
+                                `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                                  poi.name
+                                )}%20${poi.lat.toFixed(5)},${poi.lng.toFixed(5)}`;
+                              return (
+                                <a
+                                  key={poi.id}
+                                  href={gUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-3.5 py-2.5 hover:bg-slate-50 transition-colors flex items-center justify-between gap-3 group"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-slate-900 truncate flex items-center gap-1.5">
+                                      <span className="truncate">{poi.name}</span>
+                                      <ExternalLink className="w-3 h-3 text-slate-400 opacity-0 group-hover:opacity-100 shrink-0" />
+                                    </div>
+                                    <div className="font-mono-num text-[10px] text-slate-500">
+                                      {distText} · {walkMin}m walk · {autoMin}m auto
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`shrink-0 px-1.5 py-0.5 rounded font-mono-num text-[9px] font-semibold uppercase ${
+                                      POI_BADGE_CLASS[poi.category] || "bg-slate-100 text-slate-700"
+                                    }`}
+                                  >
+                                    {poi.category === "metro" ? "STATION" : poi.category}
+                                  </span>
+                                </a>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
               </div>
             </div>
 
