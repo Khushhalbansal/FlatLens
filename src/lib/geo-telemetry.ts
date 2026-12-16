@@ -145,6 +145,42 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 4500): Promise<T
   }
 }
 
+export async function resolveExactListingPoint(
+  coords: { lat: number; lng: number },
+  fallbackLabel: string,
+  city: CityName
+): Promise<{ point: GeoPoint; live: boolean }> {
+  const arcRevUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?f=json&location=${coords.lng.toFixed(5)},${coords.lat.toFixed(5)}`;
+  const arcRev = await fetchJsonWithTimeout<{
+    address?: {
+      Match_addr?: string;
+      Neighborhood?: string;
+      District?: string;
+      City?: string;
+      ShortLabel?: string;
+    };
+  }>(arcRevUrl, 3000);
+
+  const labelParts = [
+    arcRev?.address?.ShortLabel || arcRev?.address?.Neighborhood,
+    arcRev?.address?.District || arcRev?.address?.City,
+  ].filter((x): x is string => Boolean(x && x.trim().length > 1));
+
+  const label =
+    labelParts.length > 0
+      ? Array.from(new Set(labelParts)).join(", ")
+      : fallbackLabel || `${city}`;
+
+  return {
+    point: {
+      lat: coords.lat,
+      lng: coords.lng,
+      label,
+    },
+    live: true,
+  };
+}
+
 export async function geocodeIndianPlace(
   query: string,
   city: CityName
@@ -404,15 +440,19 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
 
   const arcGroups: Array<{ cats: string; distance: number; max: number }> = [
     { cats: "Train Station,Metro Station,Subway Station", distance: 5000, max: 10 },
-    { cats: "Bus Station", distance: 3500, max: 6 },
-    { cats: "Shopping Center,Department Store,Supermarket,Grocery", distance: 4500, max: 16 },
-    { cats: "Hospital,Pharmacy", distance: 3500, max: 10 },
-    { cats: "School,Park", distance: 3500, max: 10 },
+    { cats: "Shopping Center", distance: 3800, max: 8 },
+    { cats: "Supermarket,Department Store", distance: 3800, max: 10 },
+    { cats: "Hospital,Pharmacy", distance: 3200, max: 10 },
+    { cats: "School", distance: 2600, max: 8 },
   ];
 
-  const nomSupplements: Array<{ q: string; cat: NearbyPOI["category"]; allowedTypes: Set<string> }> = [
-    { q: "[shop=mall]", cat: "mall", allowedTypes: new Set(["mall", "department_store", "commercial", "retail"]) },
+  const nomSupplements: Array<{ q: string; cat: NearbyPOI["category"]; allowedTypes: Set<string>; wide?: boolean }> = [
+    { q: "[railway=station]", cat: "metro", allowedTypes: new Set(["station", "halt", "subway", "subway_entrance"]), wide: true },
+    { q: "[highway=bus_stop]", cat: "bus", allowedTypes: new Set(["bus_stop", "bus_station", "platform"]) },
+    { q: "[shop=mall]", cat: "mall", allowedTypes: new Set(["mall", "department_store", "commercial", "retail"]), wide: true },
+    { q: "[shop=supermarket]", cat: "supermarket", allowedTypes: new Set(["supermarket", "convenience", "grocery"]) },
     { q: "[amenity=marketplace]", cat: "market", allowedTypes: new Set(["marketplace", "market"]) },
+    { q: "[leisure=park]", cat: "park", allowedTypes: new Set(["park", "garden", "playground"]) },
   ];
 
   const [aqiData, elevData, arcRevData, revData, arcResults, nomSupResults] =
@@ -438,7 +478,8 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
       ),
       Promise.all(
         nomSupplements.map((ns) => {
-          const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(ns.q)}&bounded=1&viewbox=${vbWide}&limit=5`;
+          const dNom = ns.wide ? vbWide : `${(point.lng - 0.028).toFixed(5)},${(point.lat + 0.028).toFixed(5)},${(point.lng + 0.028).toFixed(5)},${(point.lat - 0.028).toFixed(5)}`;
+          const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(ns.q)}&bounded=1&viewbox=${dNom}&limit=5`;
           return fetchJsonWithTimeout<NomPoiRow[]>(u, 3800);
         })
       ),
@@ -540,7 +581,7 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     }
   }
 
-  // Merge OSM Nominatim mall & marketplace hits (high quality Indian malls & weekly/fish markets)
+  // Merge OSM Nominatim station, bus stop, mall, supermarket, marketplace & park hits
   nomSupResults.forEach((rows, idx) => {
     const spec = nomSupplements[idx];
     if (!Array.isArray(rows) || rows.length === 0) return;
@@ -550,16 +591,22 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
       const lng = Number.parseFloat(row.lon);
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
       const rowType = (row.type || "").toLowerCase();
-      if (!spec.allowedTypes.has(rowType)) continue;
+      const rowCat = (row.category || row.class || "").toLowerCase();
+      if (!spec.allowedTypes.has(rowType) && !(spec.cat === "metro" && rowCat === "railway")) continue;
       const rawName = (row.name || row.display_name?.split(",")[0] || "").trim();
       if (!rawName || rawName.length < 2) continue;
       const distanceMeters = Math.round(haversineKm(point, { lat, lng, label: "" }) * 1000);
       if (distanceMeters > 5500) continue;
 
+      const labelSuffix =
+        spec.cat === "metro" && !/station|metro|rail|halt/i.test(rawName)
+          ? " Station"
+          : "";
+
       pois.push(
         withTravelTimes({
           id: `nom-${spec.cat}-${row.osm_id || row.place_id || Math.random().toString(36).slice(2, 7)}`,
-          name: rawName,
+          name: `${rawName}${labelSuffix}`,
           category: spec.cat,
           distanceMeters,
           lat,
@@ -580,16 +627,28 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     }
   }
 
-  // Deduplicate POIs with nearly identical names & categories
-  const seenNames = new Set<string>();
-  const dedupedPois = pois
-    .sort((a, b) => a.distanceMeters - b.distanceMeters)
-    .filter((p) => {
-      const key = `${p.category}:${p.name.toLowerCase().trim()}`;
-      if (seenNames.has(key)) return false;
-      seenNames.add(key);
-      return true;
-    });
+  // Deduplicate POIs with normalized names AND spatial proximity within same category (drops "Mira Road" vs "Mire Road" dupes)
+  const seenKeys = new Set<string>();
+  const kept: NearbyPOI[] = [];
+  for (const p of pois.sort((a, b) => a.distanceMeters - b.distanceMeters)) {
+    if (/\b(?:travels|tourism|car rental|holidays)\b/i.test(p.name)) continue;
+    const normName = p.name
+      .toLowerCase()
+      .replace(/\b(railway|station|metro|junction|west|east|north|south|halt|co\s*op|prem|soc|ltd)\b/g, "")
+      .replace(/[^a-z0-9]/g, "");
+    const key = `${p.category}:${normName}`;
+    if (seenKeys.has(key)) continue;
+    // Skip duplicate pin in same category within 140m (e.g. Mira Road vs Mire Road)
+    const tooCloseSameCat = kept.some(
+      (k) =>
+        k.category === p.category &&
+        haversineKm({ lat: k.lat, lng: k.lng, label: "" }, { lat: p.lat, lng: p.lng, label: "" }) * 1000 < 140
+    );
+    if (tooCloseSameCat) continue;
+    seenKeys.add(key);
+    kept.push(p);
+  }
+  const dedupedPois = kept;
 
   // Extract nearby areas/neighborhoods from Nominatim + ArcGIS reverse geocode + nearby hubs within 5.5km
   const nearbyAreasSet = new Set<string>();

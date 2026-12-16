@@ -84,7 +84,10 @@ function extractMoneySignals(text: string): {
   const bhk = bhkMatch ? bhkMatch[1].toUpperCase().replace(/\s+/g, " ") : undefined;
 
   const maintenanceIncluded =
-    /\b(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\s*(?:is|are|charges?)?\s*(?:included|incl\.?|inclusive|nil|zero|free|0)\b/i.test(
+    /\b(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\b[^.\n]{0,45}\b(?:included(?:\s*in\s*rent)?|incl\.?|inclusive|nil|zero|free)\b/i.test(
+      text
+    ) ||
+    /\b(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\s*(?:is|are|charges?)?\s*0\b/i.test(
       text
     ) ||
     /\b(?:included|inclusive\s*of|including|no\s*extra|zero|free)\s*(?:of\s*)?(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\b/i.test(
@@ -230,14 +233,101 @@ function cleanSlugTitle(urlObj: URL): { title: string; localityHint: string } {
   };
 }
 
-async function fetchSafeListingOgMeta(
-  urlObj: URL
-): Promise<{ ogTitle?: string; ogDescription?: string }> {
+interface SafeListingMeta {
+  ogTitle?: string;
+  ogDescription?: string;
+  exactCoords?: { lat: number; lng: number };
+  structuredLocation?: string;
+  structuredRent?: number;
+  structuredDeposit?: number;
+  structuredMaint?: number;
+  structuredMaintFlag?: boolean;
+}
+
+function extractEmbeddedPortalMeta(html: string): SafeListingMeta {
+  const titleMatch =
+    html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
+    html.match(/<title[^>]*>([^<]+)<\/title>/i);
+  const descMatch = html.match(
+    /<meta[^>]+(?:property=["']og:description["']|name=["']description["'])[^>]+content=["']([^"']+)["']/i
+  );
+
+  // Extract embedded exact GPS coordinates (NoBroker / Schema.org GeoCoordinates / 99acres / MagicBricks / Housing)
+  let exactCoords: { lat: number; lng: number } | undefined;
+  const latLngPair =
+    html.match(/"latitude"\s*:\s*"?(\d{1,2}\.\d{3,})"?[^}]{0,120}"longitude"\s*:\s*"?(\d{1,2}\.\d{3,})"?/i) ||
+    html.match(/"lat"\s*:\s*"?(\d{1,2}\.\d{3,})"?[^}]{0,120}"(?:lng|lon|long|longitude)"\s*:\s*"?(\d{1,2}\.\d{3,})"?/i);
+  if (latLngPair) {
+    const lat = Number.parseFloat(latLngPair[1]);
+    const lng = Number.parseFloat(latLngPair[2]);
+    // Validate strictly within India's geographic bounds
+    if (lat >= 6 && lat <= 38 && lng >= 68 && lng <= 98) {
+      exactCoords = { lat, lng };
+    }
+  }
+
+  const grabJsonStr = (key: string) => {
+    const m = html.match(new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]{2,120})"`, "i"));
+    return m?.[1]?.trim();
+  };
+  const grabJsonNum = (key: string) => {
+    const m = html.match(new RegExp(`"${key}"\\s*:\\s*(\\d{3,9})`, "i"));
+    return m ? Number.parseInt(m[1], 10) : undefined;
+  };
+
+  const street = grabJsonStr("street") || grabJsonStr("streetAddress");
+  const society = grabJsonStr("society") || grabJsonStr("buildingName");
+  const locality = grabJsonStr("locality") || grabJsonStr("subLocality");
+  const ownerDesc = grabJsonStr("description") || grabJsonStr("propertyDesc");
+
+  const maintBoolMatch = html.match(/"maintenance"\s*:\s*(true|false)/i);
+  const structuredMaintFlag =
+    maintBoolMatch ? maintBoolMatch[1].toLowerCase() === "true" : undefined;
+
+  return {
+    ogTitle: titleMatch?.[1]?.trim(),
+    ogDescription: [descMatch?.[1]?.trim(), ownerDesc].filter(Boolean).join(" ").trim(),
+    exactCoords,
+    structuredLocation: [society, street, locality].filter(Boolean).join(", ") || undefined,
+    structuredRent: grabJsonNum("rent"),
+    structuredDeposit: grabJsonNum("deposit"),
+    structuredMaint: grabJsonNum("maintenanceAmount"),
+    structuredMaintFlag,
+  };
+}
+
+async function fetchSafeListingOgMeta(urlObj: URL): Promise<SafeListingMeta> {
   if (urlObj.protocol !== "https:" || !ALLOWED_PORTAL_HOSTS.has(urlObj.hostname.toLowerCase())) {
     return {};
   }
 
-  // Optional Firecrawl upgrade for full JS-rendered property portal pages
+  // 1. Try fast public HTML fetch first (captures embedded GeoCoordinates, rent, deposit, society & owner notes)
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch(urlObj.toString(), {
+      method: "GET",
+      signal: controller.signal,
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml",
+      },
+      redirect: "follow",
+    });
+    clearTimeout(timer);
+    if (res.ok) {
+      const html = (await res.text()).slice(0, 220_000);
+      const parsedMeta = extractEmbeddedPortalMeta(html);
+      if (parsedMeta.exactCoords || parsedMeta.ogTitle || parsedMeta.structuredLocation) {
+        return parsedMeta;
+      }
+    }
+  } catch {
+    // Fall back to Firecrawl below when portals block direct fetches
+  }
+
+  // 2. Firecrawl fallback for Cloudflare/JS-gated portals
   const firecrawlKey = process.env.FIRECRAWL_API_KEY;
   if (firecrawlKey) {
     try {
@@ -270,38 +360,11 @@ async function fetchSafeListingOgMeta(
         }
       }
     } catch {
-      // Fall back to lightweight public HTML meta fetch below
+      // Ignore network timeout
     }
   }
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3200);
-    const res = await fetch(urlObj.toString(), {
-      method: "GET",
-      signal: controller.signal,
-      headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; FlatLensTruthBot/1.0)",
-        Accept: "text/html",
-      },
-      redirect: "manual",
-    });
-    clearTimeout(timer);
-    if (!res.ok) return {};
-    const html = (await res.text()).slice(0, 60_000);
-    const titleMatch =
-      html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
-      html.match(/<title[^>]*>([^<]+)<\/title>/i);
-    const descMatch = html.match(
-      /<meta[^>]+(?:property=["']og:description["']|name=["']description["'])[^>]+content=["']([^"']+)["']/i
-    );
-    return {
-      ogTitle: titleMatch?.[1]?.trim(),
-      ogDescription: descMatch?.[1]?.trim(),
-    };
-  } catch {
-    return {};
-  }
+  return {};
 }
 
 export interface ParsedListing {
@@ -310,6 +373,7 @@ export interface ParsedListing {
   city: CityName;
   propertyTitle: string;
   localityQuery: string;
+  exactCoords?: { lat: number; lng: number };
   bhkLabel: string;
   advertisedRent: number;
   maintenance: number;
@@ -337,6 +401,12 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
   let urlDerivedTitle = "";
   let slugLocalityHint = "";
   let ogText = "";
+  let exactCoords: { lat: number; lng: number } | undefined;
+  let structuredLocation = "";
+  let metaRent: number | undefined;
+  let metaDeposit: number | undefined;
+  let metaMaint: number | undefined;
+  let metaMaintFalse = false;
 
   if (/^https?:\/\//i.test(raw)) {
     try {
@@ -346,9 +416,17 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
       urlDerivedTitle = slug.title;
       slugLocalityHint = slug.localityHint;
       const meta = await fetchSafeListingOgMeta(urlObj);
+      if (meta.exactCoords) exactCoords = meta.exactCoords;
+      if (meta.structuredLocation) structuredLocation = meta.structuredLocation;
+      if (meta.structuredRent && meta.structuredRent > 0) metaRent = meta.structuredRent;
+      if (meta.structuredDeposit && meta.structuredDeposit > 0) metaDeposit = meta.structuredDeposit;
+      if (meta.structuredMaint && meta.structuredMaint > 0) metaMaint = meta.structuredMaint;
+      if (meta.structuredMaintFlag === false) metaMaintFalse = true;
+
       if (meta.ogTitle) {
         const cleanedMetaTitle = meta.ogTitle
-          .replace(/\s*[|\-–].*(99acres|magicbricks|nobroker|housing|squareyards).*$/i, "")
+          .replace(/\s*\|\s*(99acres|magicbricks|nobroker|housing|squareyards).*$/i, "")
+          .replace(/\s*-\s*WITHOUT BROKERAGE.*$/i, "")
           .trim();
         // Ignore generic anti-bot/error/homepage titles that lose the URL locality
         if (
@@ -368,14 +446,16 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
     }
   }
 
-  // Keep listing-identity text strictly separate from scraped page body markdown
-  // so footer/nav links on portal pages (e.g., "Bandra" sidebar links) NEVER hijack locality/city/society matching!
-  const identityText = [raw, urlDerivedTitle, slugLocalityHint, extraText].filter(Boolean).join(" ");
+  // Keep listing-identity text strictly separate from generic page footer/sidebar noise
+  const identityText = [raw, urlDerivedTitle, structuredLocation, slugLocalityHint, extraText]
+    .filter(Boolean)
+    .join(" ");
   const moneySourceText = [identityText, ogText].filter(Boolean).join(" ");
   const city = inferCity(identityText, input.city);
   const extracted = extractMoneySignals(moneySourceText);
   const maintenanceIncluded =
-    input.maintenanceIncluded ?? extracted.maintenanceIncluded;
+    input.maintenanceIncluded ??
+    (extracted.maintenanceIncluded || (metaMaintFalse && !metaMaint));
 
   const cleanPlainTitle = originalUrl
     ? urlDerivedTitle || slugLocalityHint || "Audited Property Listing"
@@ -394,18 +474,18 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
   const advertisedRent =
     input.advertisedRent && input.advertisedRent > 0
       ? input.advertisedRent
-      : extracted.rent ?? DEFAULT_CITY_RENTS[city];
+      : metaRent ?? extracted.rent ?? DEFAULT_CITY_RENTS[city];
 
   const maintenance = maintenanceIncluded
     ? 0
     : input.maintenance !== undefined && input.maintenance >= 0
     ? input.maintenance
-    : extracted.maintenance ?? 0;
+    : metaMaint ?? extracted.maintenance ?? 0;
 
   const deposit =
     input.deposit && input.deposit > 0
       ? input.deposit
-      : extracted.deposit ?? advertisedRent * 5;
+      : metaDeposit ?? extracted.deposit ?? advertisedRent * 5;
 
   const brokerageMonths =
     input.brokerageMonths !== undefined && input.brokerageMonths >= 0
@@ -417,11 +497,12 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
       ? input.claimedMetroMinutes
       : extracted.claimedMetroMinutes ?? null;
 
-  // Build focused geocoding query: prefer explicit -in-<locality> slug for portal URLs
+  // Build focused geocoding query: prefer structured HTML street/society/locality before bare URL slug
   const titleLocalityExtract = cleanPlainTitle.match(
     /\bin\s+([a-z0-9\s,.-]+?)(?:\s+for\s+rent|\s+beyond|\s*$)/i
   );
   const rawGeoBase =
+    (originalUrl && structuredLocation ? structuredLocation : "") ||
     (originalUrl && slugLocalityHint ? slugLocalityHint : "") ||
     (titleLocalityExtract?.[1] ? titleLocalityExtract[1] : cleanPlainTitle);
 
@@ -437,6 +518,7 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
     city,
     propertyTitle: cleanPlainTitle,
     localityQuery: localityQuery || slugLocalityHint || raw,
+    exactCoords,
     bhkLabel: extracted.bhk || "2 BHK",
     advertisedRent,
     maintenance,

@@ -3,6 +3,7 @@ import {
   computeCommuteReality,
   fetchHyperlocalTelemetry,
   geocodeIndianPlace,
+  resolveExactListingPoint,
 } from "./geo-telemetry";
 import type { AuditInput, AuditReport, BulkAuditResult } from "./types";
 import { parseListingInput } from "./url-parser";
@@ -12,7 +13,9 @@ export async function runPropertyTruthAudit(input: AuditInput): Promise<AuditRep
   const parsed = await parseListingInput(input);
 
   const [originGeo, destGeo, societyHistory] = await Promise.all([
-    geocodeIndianPlace(parsed.localityQuery, parsed.city),
+    parsed.exactCoords
+      ? resolveExactListingPoint(parsed.exactCoords, parsed.localityQuery, parsed.city)
+      : geocodeIndianPlace(parsed.localityQuery, parsed.city),
     geocodeIndianPlace(input.workplace || parsed.city, parsed.city),
     findMatchingSociety(`${parsed.propertyTitle} ${parsed.localityQuery}`, parsed.city),
   ]);
