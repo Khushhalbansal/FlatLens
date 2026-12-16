@@ -162,7 +162,7 @@ export async function resolveExactListingPoint(
   }>(arcRevUrl, 3000);
 
   const labelParts = [
-    arcRev?.address?.ShortLabel || arcRev?.address?.Neighborhood,
+    arcRev?.address?.Neighborhood || fallbackLabel,
     arcRev?.address?.District || arcRev?.address?.City,
   ].filter((x): x is string => Boolean(x && x.trim().length > 1));
 
