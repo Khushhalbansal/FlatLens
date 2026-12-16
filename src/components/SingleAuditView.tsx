@@ -176,10 +176,10 @@ export default function SingleAuditView({
     !report
       ? "text-slate-300"
       : report.truthScore >= 76
-      ? "text-emerald-600"
-      : report.truthScore >= 55
-      ? "text-amber-500"
-      : "text-rose-600";
+        ? "text-emerald-600"
+        : report.truthScore >= 55
+          ? "text-amber-500"
+          : "text-rose-600";
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -401,13 +401,12 @@ export default function SingleAuditView({
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className={`px-2 py-0.5 rounded border font-mono-num text-[11px] font-semibold ${
-                      report.riskTier === "LOW RISK"
-                        ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                        : report.riskTier === "MODERATE RISK"
+                    className={`px-2 py-0.5 rounded border font-mono-num text-[11px] font-semibold ${report.riskTier === "LOW RISK"
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                      : report.riskTier === "MODERATE RISK"
                         ? "bg-amber-50 border-amber-200 text-amber-700"
                         : "bg-rose-50 border-rose-200 text-rose-700"
-                    }`}
+                      }`}
                   >
                     {report.riskTier} · {report.portalSource.toUpperCase()}
                   </span>
@@ -473,9 +472,8 @@ export default function SingleAuditView({
                     className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-800 flex items-center gap-1.5"
                   >
                     <Bookmark
-                      className={`w-3.5 h-3.5 ${
-                        saveState === "saved" ? "fill-emerald-600 text-emerald-600" : ""
-                      }`}
+                      className={`w-3.5 h-3.5 ${saveState === "saved" ? "fill-emerald-600 text-emerald-600" : ""
+                        }`}
                     />
                     <span>{saveState === "saved" ? "Saved" : "Save Flat"}</span>
                   </button>
@@ -539,11 +537,10 @@ export default function SingleAuditView({
                 <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between">
                   <span className="text-xs text-slate-600">Listing / Ad Claim</span>
                   <span
-                    className={`font-mono-num text-sm font-semibold ${
-                      report.commute.claimedMinutes
-                        ? "text-rose-600 line-through"
-                        : "text-slate-500"
-                    }`}
+                    className={`font-mono-num text-sm font-semibold ${report.commute.claimedMinutes
+                      ? "text-rose-600 line-through"
+                      : "text-slate-500"
+                      }`}
                   >
                     {report.commute.claimedText}
                   </span>
@@ -584,15 +581,14 @@ export default function SingleAuditView({
                   </div>
                   <div className="font-mono-num text-sm font-semibold text-slate-900 flex items-center gap-1.5">
                     <span
-                      className={`w-2 h-2 rounded-full ${
-                        report.telemetry.aqi === null
-                          ? "bg-slate-300"
-                          : report.telemetry.aqi <= 80
+                      className={`w-2 h-2 rounded-full ${report.telemetry.aqi === null
+                        ? "bg-slate-300"
+                        : report.telemetry.aqi <= 80
                           ? "bg-emerald-500"
                           : report.telemetry.aqi <= 150
-                          ? "bg-amber-500"
-                          : "bg-rose-500"
-                      }`}
+                            ? "bg-amber-500"
+                            : "bg-rose-500"
+                        }`}
                     />
                     <span>
                       {report.telemetry.aqi ?? "N/A"} · {report.telemetry.aqiCategory}
@@ -608,13 +604,12 @@ export default function SingleAuditView({
                     FLOOD / ELEVATION
                   </div>
                   <div
-                    className={`font-mono-num text-sm font-semibold ${
-                      report.telemetry.floodRisk === "Low"
-                        ? "text-emerald-700"
-                        : report.telemetry.floodRisk === "Moderate"
+                    className={`font-mono-num text-sm font-semibold ${report.telemetry.floodRisk === "Low"
+                      ? "text-emerald-700"
+                      : report.telemetry.floodRisk === "Moderate"
                         ? "text-amber-700"
                         : "text-rose-700"
-                    }`}
+                      }`}
                   >
                     {report.telemetry.floodRisk} ·{" "}
                     {report.telemetry.elevationMeters !== null
@@ -710,9 +705,8 @@ export default function SingleAuditView({
                               </div>
                             </div>
                             <span
-                              className={`shrink-0 px-1.5 py-0.5 rounded font-mono-num text-[9px] font-semibold uppercase ${
-                                POI_BADGE_CLASS[poi.category] || "bg-slate-100 text-slate-700"
-                              }`}
+                              className={`shrink-0 px-1.5 py-0.5 rounded font-mono-num text-[9px] font-semibold uppercase ${POI_BADGE_CLASS[poi.category] || "bg-slate-100 text-slate-700"
+                                }`}
                             >
                               {poi.category === "metro" ? "STATION" : poi.category}
                             </span>
@@ -754,11 +748,10 @@ export default function SingleAuditView({
                         <div className="text-xs text-slate-600 mt-0.5">{flag.detail}</div>
                       </div>
                       <span
-                        className={`shrink-0 px-2 py-0.5 rounded border font-mono-num text-[10px] font-semibold ${
-                          flag.severity === "high"
-                            ? "bg-rose-50 border-rose-200 text-rose-700"
-                            : "bg-amber-50 border-amber-200 text-amber-700"
-                        }`}
+                        className={`shrink-0 px-2 py-0.5 rounded border font-mono-num text-[10px] font-semibold ${flag.severity === "high"
+                          ? "bg-rose-50 border-rose-200 text-rose-700"
+                          : "bg-amber-50 border-amber-200 text-amber-700"
+                          }`}
                       >
                         {flag.category.replace("_", " ")}
                       </span>
@@ -816,13 +809,12 @@ export default function SingleAuditView({
                           {p.flags.map((pf, idx) => (
                             <div
                               key={idx}
-                              className={`text-[11px] leading-tight ${
-                                pf.severity === "high"
-                                  ? "text-rose-700 font-medium"
-                                  : pf.severity === "medium"
+                              className={`text-[11px] leading-tight ${pf.severity === "high"
+                                ? "text-rose-700 font-medium"
+                                : pf.severity === "medium"
                                   ? "text-amber-700"
                                   : "text-emerald-700"
-                              }`}
+                                }`}
                             >
                               • <strong>{pf.label}:</strong> {pf.detail}
                             </div>
@@ -864,11 +856,10 @@ export default function SingleAuditView({
                       </div>
                     </div>
                     <div
-                      className={`p-3.5 rounded-lg border ${
-                        report.societyHistory.waterTankerMonthsPerYear >= 3
-                          ? "border-rose-200 bg-rose-50"
-                          : "border-slate-200 bg-slate-50"
-                      }`}
+                      className={`p-3.5 rounded-lg border ${report.societyHistory.waterTankerMonthsPerYear >= 3
+                        ? "border-rose-200 bg-rose-50"
+                        : "border-slate-200 bg-slate-50"
+                        }`}
                     >
                       <div className="font-mono-num text-[10px] text-slate-600 uppercase mb-1">
                         WATER TANKER MONTHS
@@ -961,11 +952,10 @@ export default function SingleAuditView({
               <button
                 type="button"
                 onClick={() => setShowFloodOverlay((v) => !v)}
-                className={`px-2.5 py-1 rounded border font-mono-num text-[11px] transition-colors ${
-                  showFloodOverlay
-                    ? "bg-slate-900 text-white border-slate-900"
-                    : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                }`}
+                className={`px-2.5 py-1 rounded border font-mono-num text-[11px] transition-colors ${showFloodOverlay
+                  ? "bg-slate-900 text-white border-slate-900"
+                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                  }`}
               >
                 Flood Basin: {showFloodOverlay ? "ON" : "OFF"}
               </button>
@@ -1007,8 +997,8 @@ export default function SingleAuditView({
                   {report.monthlyCost.maintenanceStatus === "included"
                     ? "(Included)"
                     : report.monthlyCost.maintenanceStatus === "estimated_hidden"
-                    ? "(Est. Hidden)"
-                    : ""}
+                      ? "(Est. Hidden)"
+                      : ""}
                 </span>
                 {report.monthlyCost.maintenanceStatus === "included" ? (
                   <span className="font-mono-num font-medium text-emerald-700">

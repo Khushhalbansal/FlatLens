@@ -204,6 +204,35 @@ export async function geocodeIndianPlace(
     };
   }
 
+  // Zero-rate-limit fallback via ArcGIS World Geocoder bounded near city anchor
+  const arcUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&SingleLine=${encodeURIComponent(
+    `${cleaned}, ${city}, India`
+  )}&location=${anchor.lng},${anchor.lat}&distance=85000&maxLocations=3&outFields=Match_addr,PlaceName,City,Region`;
+  const arcData = await fetchJsonWithTimeout<{
+    candidates?: Array<{
+      address?: string;
+      score?: number;
+      location?: { x: number; y: number };
+      attributes?: { Match_addr?: string; PlaceName?: string };
+    }>;
+  }>(arcUrl, 3600);
+  if (arcData?.candidates && arcData.candidates.length > 0) {
+    for (const c of arcData.candidates) {
+      const lat = c.location?.y;
+      const lng = c.location?.x;
+      if (typeof lat !== "number" || typeof lng !== "number") continue;
+      if ((c.score ?? 0) < 70) continue;
+      const dist = haversineKm({ lat, lng, label: "" }, { lat: anchor.lat, lng: anchor.lng, label: "" });
+      if (dist <= 95) {
+        const lbl = c.attributes?.PlaceName || c.address?.split(",").slice(0, 2).join(", ") || cleaned;
+        return {
+          point: { lat, lng, label: lbl },
+          live: true,
+        };
+      }
+    }
+  }
+
   if (hubMatch) {
     return {
       point: { lat: hubMatch.lat, lng: hubMatch.lng, label: hubMatch.label },
@@ -349,12 +378,17 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     .join(",");
   const elevUrl = `https://api.open-meteo.com/v1/elevation?latitude=${elevLats}&longitude=${elevLngs}`;
 
-  // 2. Live nearby Metro/Rail/Bus/Malls/Markets/Supermarkets/Hospitals/Schools/Parks via Nominatim bounded viewbox POI search + Reverse Geocode
-  const d = 0.032; // ~3.5km bounding box for daily amenities
-  const dWide = 0.045; // ~5km bounding box for rail/metro stations & shopping malls
-  const vb = `${(point.lng - d).toFixed(5)},${(point.lat + d).toFixed(5)},${(point.lng + d).toFixed(5)},${(point.lat - d).toFixed(5)}`;
+  // 2. Live nearby Metro/Rail/Bus/Malls/Markets/Supermarkets/Hospitals/Schools/Parks via ArcGIS (no burst 429s) + targeted Nominatim mall/market & reverse geocode
+  const dWide = 0.045;
   const vbWide = `${(point.lng - dWide).toFixed(5)},${(point.lat + dWide).toFixed(5)},${(point.lng + dWide).toFixed(5)},${(point.lat - dWide).toFixed(5)}`;
-  const revGeoUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${point.lat.toFixed(5)}&lon=${point.lng.toFixed(5)}&zoom=15&addressdetails=1`;
+  const arcRevUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?f=json&location=${point.lng.toFixed(5)},${point.lat.toFixed(5)}`;
+  const nomRevUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${point.lat.toFixed(5)}&lon=${point.lng.toFixed(5)}&zoom=15&addressdetails=1`;
+
+  interface ArcPoiCandidate {
+    address?: string;
+    location?: { x: number; y: number };
+    attributes?: { PlaceName?: string; Type?: string; Distance?: number };
+  }
 
   interface NomPoiRow {
     osm_id?: number;
@@ -368,39 +402,47 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     type?: string;
   }
 
-  const poiQueries: Array<{
-    q: string;
-    cat: NearbyPOI["category"];
-    wide?: boolean;
-    limit?: number;
-    allowedTypes: Set<string>;
-  }> = [
-    { q: "[railway=station]", cat: "metro", wide: true, limit: 6, allowedTypes: new Set(["station", "halt", "subway", "subway_entrance"]) },
-    { q: "[station=subway]", cat: "metro", wide: true, limit: 6, allowedTypes: new Set(["station", "subway", "halt", "subway_entrance"]) },
-    { q: "[highway=bus_stop]", cat: "bus", limit: 5, allowedTypes: new Set(["bus_stop", "bus_station", "platform"]) },
-    { q: "[shop=mall]", cat: "mall", wide: true, limit: 5, allowedTypes: new Set(["mall", "department_store", "commercial", "retail"]) },
-    { q: "[amenity=marketplace]", cat: "market", limit: 5, allowedTypes: new Set(["marketplace", "market"]) },
-    { q: "[shop=supermarket]", cat: "supermarket", limit: 6, allowedTypes: new Set(["supermarket", "convenience", "grocery", "department_store"]) },
-    { q: "[amenity=hospital]", cat: "hospital", wide: true, limit: 5, allowedTypes: new Set(["hospital", "clinic"]) },
-    { q: "[amenity=pharmacy]", cat: "pharmacy", limit: 5, allowedTypes: new Set(["pharmacy", "chemist"]) },
-    { q: "[amenity=school]", cat: "school", limit: 6, allowedTypes: new Set(["school", "college", "university", "kindergarten"]) },
-    { q: "[leisure=park]", cat: "park", limit: 5, allowedTypes: new Set(["park", "garden", "playground", "recreation_ground"]) },
+  const arcGroups: Array<{ cats: string; distance: number; max: number }> = [
+    { cats: "Train Station,Metro Station,Subway Station", distance: 5000, max: 10 },
+    { cats: "Bus Station", distance: 3500, max: 6 },
+    { cats: "Shopping Center,Department Store,Supermarket,Grocery", distance: 4500, max: 16 },
+    { cats: "Hospital,Pharmacy", distance: 3500, max: 10 },
+    { cats: "School,Park", distance: 3500, max: 10 },
   ];
 
-  const [aqiData, elevData, revData, ...nomPoiResults] = await Promise.all([
-    fetchJsonWithTimeout<{
-      current?: { us_aqi?: number; pm10?: number; pm2_5?: number };
-    }>(aqiUrl, 3400),
-    fetchJsonWithTimeout<{ elevation?: number[] }>(elevUrl, 3400),
-    fetchJsonWithTimeout<{
-      display_name?: string;
-      address?: Record<string, string>;
-    }>(revGeoUrl, 3500),
-    ...poiQueries.map((pq) => {
-      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(pq.q)}&bounded=1&viewbox=${pq.wide ? vbWide : vb}&limit=${pq.limit ?? 5}`;
-      return fetchJsonWithTimeout<NomPoiRow[]>(url, 4200);
-    }),
-  ]);
+  const nomSupplements: Array<{ q: string; cat: NearbyPOI["category"]; allowedTypes: Set<string> }> = [
+    { q: "[shop=mall]", cat: "mall", allowedTypes: new Set(["mall", "department_store", "commercial", "retail"]) },
+    { q: "[amenity=marketplace]", cat: "market", allowedTypes: new Set(["marketplace", "market"]) },
+  ];
+
+  const [aqiData, elevData, arcRevData, revData, arcResults, nomSupResults] =
+    await Promise.all([
+      fetchJsonWithTimeout<{
+        current?: { us_aqi?: number; pm10?: number; pm2_5?: number };
+      }>(aqiUrl, 3400),
+      fetchJsonWithTimeout<{ elevation?: number[] }>(elevUrl, 3400),
+      fetchJsonWithTimeout<{
+        address?: { Neighborhood?: string; District?: string; Subregion?: string; City?: string; Postal?: string; ShortLabel?: string };
+      }>(arcRevUrl, 3500),
+      fetchJsonWithTimeout<{
+        display_name?: string;
+        address?: Record<string, string>;
+      }>(nomRevUrl, 3200),
+      Promise.all(
+        arcGroups.map((g) => {
+          const u = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&category=${encodeURIComponent(
+            g.cats
+          )}&location=${point.lng.toFixed(5)},${point.lat.toFixed(5)}&distance=${g.distance}&maxLocations=${g.max}&outFields=PlaceName,Type,Distance`;
+          return fetchJsonWithTimeout<{ candidates?: ArcPoiCandidate[] }>(u, 4500);
+        })
+      ),
+      Promise.all(
+        nomSupplements.map((ns) => {
+          const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(ns.q)}&bounded=1&viewbox=${vbWide}&limit=5`;
+          return fetchJsonWithTimeout<NomPoiRow[]>(u, 3800);
+        })
+      ),
+    ]);
 
   const aqi =
     typeof aqiData?.current?.us_aqi === "number" ? Math.round(aqiData.current.us_aqi) : null;
@@ -446,38 +488,78 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
   const pois: NearbyPOI[] = [];
   let hasLivePoiData = false;
 
-  nomPoiResults.forEach((rows, idx) => {
-    const spec = poiQueries[idx];
+  const mapArcCategory = (typeStr: string, nameStr: string): NearbyPOI["category"] | null => {
+    const t = typeStr.toLowerCase();
+    if (t.includes("train") || t.includes("metro") || t.includes("subway")) return "metro";
+    if (t.includes("bus")) return "bus";
+    if (t.includes("shopping center")) return "mall";
+    if (t.includes("grocery") && /market|mandi|bazaar|bazar|sabzi|vegetable/i.test(nameStr)) {
+      return "market";
+    }
+    if (t.includes("department store") || t.includes("supermarket") || t.includes("grocery")) {
+      return "supermarket";
+    }
+    if (t.includes("hospital")) return "hospital";
+    if (t.includes("pharmacy")) return "pharmacy";
+    if (t.includes("school")) return "school";
+    if (t.includes("park")) return "park";
+    return null;
+  };
+
+  for (const grp of arcResults) {
+    if (!grp?.candidates || grp.candidates.length === 0) continue;
+    hasLivePoiData = true;
+    for (let i = 0; i < grp.candidates.length; i++) {
+      const c = grp.candidates[i];
+      const lat = c.location?.y;
+      const lng = c.location?.x;
+      if (typeof lat !== "number" || typeof lng !== "number") continue;
+      const rawName = (c.attributes?.PlaceName || c.address || "").trim();
+      if (!rawName || rawName.length < 2) continue;
+      const category = mapArcCategory(c.attributes?.Type || "", rawName);
+      if (!category) continue;
+
+      const distanceMeters = Math.round(haversineKm(point, { lat, lng, label: "" }) * 1000);
+      if (distanceMeters > 5500) continue;
+
+      const labelSuffix =
+        category === "metro" && !/station|metro|rail|halt/i.test(rawName)
+          ? " Station"
+          : "";
+
+      pois.push(
+        withTravelTimes({
+          id: `arc-${category}-${i}-${Math.round(lat * 10000)}`,
+          name: `${rawName}${labelSuffix}`,
+          category,
+          distanceMeters,
+          lat,
+          lng,
+        })
+      );
+    }
+  }
+
+  // Merge OSM Nominatim mall & marketplace hits (high quality Indian malls & weekly/fish markets)
+  nomSupResults.forEach((rows, idx) => {
+    const spec = nomSupplements[idx];
     if (!Array.isArray(rows) || rows.length === 0) return;
     hasLivePoiData = true;
     for (const row of rows) {
       const lat = Number.parseFloat(row.lat);
       const lng = Number.parseFloat(row.lon);
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-
       const rowType = (row.type || "").toLowerCase();
-      const rowCat = (row.category || row.class || "").toLowerCase();
-      // Reject stray roads/suburbs when Nominatim falls back to text matching a highway name
-      if (!spec.allowedTypes.has(rowType) && !(spec.cat === "metro" && rowCat === "railway")) {
-        continue;
-      }
-
+      if (!spec.allowedTypes.has(rowType)) continue;
       const rawName = (row.name || row.display_name?.split(",")[0] || "").trim();
       if (!rawName || rawName.length < 2) continue;
-
-      const distKm = haversineKm(point, { lat, lng, label: "" });
-      const distanceMeters = Math.round(distKm * 1000);
+      const distanceMeters = Math.round(haversineKm(point, { lat, lng, label: "" }) * 1000);
       if (distanceMeters > 5500) continue;
-
-      const labelSuffix =
-        spec.cat === "metro" && !/station|metro|rail|halt/i.test(rawName)
-          ? " Station"
-          : "";
 
       pois.push(
         withTravelTimes({
-          id: `${spec.cat}-${row.osm_id || row.place_id || Math.random().toString(36).slice(2, 7)}`,
-          name: `${rawName}${labelSuffix}`,
+          id: `nom-${spec.cat}-${row.osm_id || row.place_id || Math.random().toString(36).slice(2, 7)}`,
+          name: rawName,
           category: spec.cat,
           distanceMeters,
           lat,
@@ -509,7 +591,7 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
       return true;
     });
 
-  // Extract nearby areas/neighborhoods from reverse geocode + nearby hubs within 5.5km
+  // Extract nearby areas/neighborhoods from Nominatim + ArcGIS reverse geocode + nearby hubs within 5.5km
   const nearbyAreasSet = new Set<string>();
   if (revData?.address) {
     for (const k of [
@@ -524,6 +606,18 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
       "postcode",
     ]) {
       const val = revData.address[k];
+      if (val && typeof val === "string" && val.length > 2) {
+        nearbyAreasSet.add(val);
+      }
+    }
+  }
+  if (arcRevData?.address) {
+    for (const val of [
+      arcRevData.address.Neighborhood,
+      arcRevData.address.District,
+      arcRevData.address.Subregion,
+      arcRevData.address.Postal,
+    ]) {
       if (val && typeof val === "string" && val.length > 2) {
         nearbyAreasSet.add(val);
       }
