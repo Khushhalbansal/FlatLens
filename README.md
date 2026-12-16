@@ -1,5 +1,9 @@
 # FlatLens — Indian Real Estate Truth Layer
 
+**Built & Solved by [Khushhal Kumar Bansal](https://github.com/Khushhalbansal)**  
+**Live App:** https://flatlens-one.vercel.app  
+**Fix My Itch Problem Solved:** *Housing — "Why can't renters access verified mold, pests or hazards before signing leases?"* ([Razorpay Fix My Itch](https://razorpay.com/m/fix-my-itch/))
+
 Real-time property & neighborhood intelligence for Indian renters and homebuyers across Bengaluru, Mumbai, Delhi NCR, Hyderabad, and Pune.
 
 ## Core Capabilities
