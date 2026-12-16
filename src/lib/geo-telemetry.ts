@@ -400,6 +400,13 @@ async function tryFirecrawlAddressRefine(query: string, city: CityName): Promise
     const text = (j.data?.web || [])
       .map((w) => `${w.title || ""} ${w.description || ""}`)
       .join(" ");
+    const queryWords = query
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length >= 4 && w !== city.toLowerCase());
+    if (queryWords.length === 0 || !queryWords.some((w) => text.toLowerCase().includes(w))) {
+      return null;
+    }
     const roadPinMatch = text.match(
       /([A-Za-z0-9\s]+(?:Road|Marg|Street|Avenue|Sector\s*\d+|Phase\s*\d+)[^,.]{0,40})/i
     );

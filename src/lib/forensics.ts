@@ -260,6 +260,17 @@ export function analyzeBrokerClickbaitAndCosts(
     });
   }
 
+  if (locationResolved && !parsed.rentProvided && parsed.portalSource === "99acres") {
+    flags.push({
+      id: "portal-captcha-notice",
+      category: "PRICE_BAIT",
+      severity: "low",
+      title: "99acres Listing Terms Blocked by CAPTCHA",
+      detail:
+        "99acres blocks automated servers with CAPTCHA and Google's cached snippet omitted rent/deposit for this ID. Enter Rent above or click the FlatLens Bookmarklet while viewing this tab in Chrome.",
+    });
+  }
+
   // 6. Scoring Engine (weighted ONLY across verified dimensions so unknowns never fake a score)
   let commuteHonesty: number | null = null;
   if (commute.hasWorkplace || commute.claimedMinutes) {
