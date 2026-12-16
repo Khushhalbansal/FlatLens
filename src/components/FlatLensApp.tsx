@@ -43,6 +43,11 @@ function FlatLensWorkspaceInner() {
   const [shortlistLines, setShortlistLines] = useState<string[]>([]);
   const [bulkRawText, setBulkRawText] = useState("");
   const [sharedWorkplace, setSharedWorkplace] = useState(initialWorkplace);
+  const [vaultPrefill, setVaultPrefill] = useState<{
+    societyName: string;
+    locality: string;
+    city: CityName;
+  } | null>(null);
 
   const [savedDrawerOpen, setSavedDrawerOpen] = useState(false);
   const [savedItems, setSavedItems] = useState<SavedItem[]>([]);
@@ -132,46 +137,17 @@ function FlatLensWorkspaceInner() {
     [enqueueShortlist]
   );
 
-  // Only auto-run on mount when explicitly opened via ?q=... from Extension or Bookmarklet
+  // Auto-run once on mount when opened via ?q=... from Extension or Bookmarklet
   useEffect(() => {
     const q = searchParams.get("q")?.trim();
     if (!q) return;
-
-    let active = true;
     const w = searchParams.get("workplace")?.trim() || "";
     const c = (searchParams.get("city") as CityName) || "Bengaluru";
     const resolvedCity = CITIES.includes(c) ? c : "Bengaluru";
-
-    fetch("/api/audit", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        listingInput: q,
-        workplace: w,
-        city: resolvedCity,
-      }),
-    })
-      .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
-      .then(({ ok, data }) => {
-        if (!active) return;
-        if (ok && data.report) {
-          setReport(data.report);
-          setCity(data.report.city);
-          enqueueShortlist(q, w);
-        } else {
-          setError(data.error || "Audit failed");
-        }
-      })
-      .catch(() => {
-        if (active) setError("Network error running Truth Audit.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
+    const timer = window.setTimeout(() => {
+      void runAudit({ listingInput: q, workplace: w, city: resolvedCity });
+    }, 0);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -195,10 +171,10 @@ function FlatLensWorkspaceInner() {
 
   const navTabs: Array<{ id: ModeTab; label: string }> = [
     { id: "single", label: "Single Audit" },
-    { id: "bulk", label: "Bulk Compare (5+)" },
-    { id: "lease", label: "Lease Trap Scanner" },
+    { id: "bulk", label: "Compare (2–12)" },
+    { id: "lease", label: "Lease Scanner" },
     { id: "vault", label: "Renters Vault" },
-    { id: "extension", label: "Bookmarklet & Extension" },
+    { id: "extension", label: "Extension" },
   ];
 
   return (
@@ -364,7 +340,16 @@ function FlatLensWorkspaceInner() {
               enqueueShortlist(line, wp);
               setActiveTab("bulk");
             }}
-            onNavigateTab={(t) => setActiveTab(t)}
+            onNavigateTab={(t) => {
+              if (t === "vault" && report) {
+                setVaultPrefill({
+                  societyName: report.propertyTitle,
+                  locality: report.locality,
+                  city: report.city,
+                });
+              }
+              setActiveTab(t);
+            }}
           />
         )}
 
@@ -390,7 +375,7 @@ function FlatLensWorkspaceInner() {
         )}
 
         {activeTab === "lease" && <LeaseScannerView />}
-        {activeTab === "vault" && <RentersVaultView city={city} />}
+        {activeTab === "vault" && <RentersVaultView city={city} prefill={vaultPrefill} />}
         {activeTab === "extension" && <ExtensionView />}
       </main>
 

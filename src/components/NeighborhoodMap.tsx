@@ -17,6 +17,15 @@ interface NeighborhoodMapProps {
   heightPx?: number;
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 const POI_STYLE: Record<
   string,
   { color: string; tag: string }
@@ -144,7 +153,7 @@ export default function NeighborhoodMap({
           fillOpacity: 1,
           weight: 2,
         })
-          .bindPopup(`<strong>Workplace</strong><br/>${workplace.label}`)
+          .bindPopup(`<strong>Workplace</strong><br/>${escapeHtml(workplace.label)}`)
           .addTo(group);
         boundsPoints.push([workplace.lat, workplace.lng]);
       }
@@ -165,7 +174,7 @@ export default function NeighborhoodMap({
           fillOpacity: 0.92,
           weight: isSelected ? 3 : 2,
         }).bindPopup(
-          `<div style="font-size:12px;"><strong>${item.propertyTitle}</strong><br/>Truth Score: <b>${item.truthScore}/100</b><br/>True Cost: ₹${item.monthlyCost.totalTrueMonthly.toLocaleString("en-IN")}/mo<br/>Peak Commute: ${item.commute.peakMinutes} min</div>`
+          `<div style="font-size:12px;"><strong>${escapeHtml(item.propertyTitle)}</strong><br/>Truth Score: <b>${item.truthScore}/100</b><br/>True Cost: ₹${item.monthlyCost.totalTrueMonthly.toLocaleString("en-IN")}/mo<br/>Peak Commute: ${item.commute.peakMinutes} min</div>`
         );
 
         marker.on("click", () => {
@@ -209,7 +218,7 @@ export default function NeighborhoodMap({
           weight: 1.5,
           dashArray: "4 4",
         })
-          .bindPopup(`<strong>Flood Basin Check:</strong> ${telemetry.floodReason}`)
+          .bindPopup(`<strong>Flood Basin Check:</strong> ${escapeHtml(telemetry.floodReason)}`)
           .addTo(group);
       }
 
@@ -224,7 +233,7 @@ export default function NeighborhoodMap({
           weight: 1.5,
         })
           .bindPopup(
-            `<strong>${poi.name}</strong><br/>${meta.tag} · ${(
+            `<strong>${escapeHtml(poi.name)}</strong><br/>${escapeHtml(meta.tag)} · ${(
               poi.distanceMeters / 1000
             ).toFixed(2)} km${walkLabel}`
           )
@@ -246,7 +255,7 @@ export default function NeighborhoodMap({
         weight: 2.5,
       })
         .bindPopup(
-          `<strong>${report.propertyTitle}</strong><br/>Truth Score: ${report.truthScore}/100`
+          `<strong>${escapeHtml(report.propertyTitle)}</strong><br/>Truth Score: ${report.truthScore}/100`
         )
         .addTo(group);
 
@@ -258,7 +267,7 @@ export default function NeighborhoodMap({
           fillOpacity: 1,
           weight: 2,
         })
-          .bindPopup(`<strong>Workplace</strong><br/>${workplacePoint.label}`)
+          .bindPopup(`<strong>Workplace</strong><br/>${escapeHtml(workplacePoint.label)}`)
           .addTo(group);
         boundsPoints.push([workplacePoint.lat, workplacePoint.lng]);
       }
@@ -273,7 +282,7 @@ export default function NeighborhoodMap({
         weight: 2.5,
       })
         .bindPopup(
-          `<strong>${cityCenter.label}</strong><br/>Paste a flat link or area to map stations, AQI & flood telemetry.`
+          `<strong>${escapeHtml(cityCenter.label)}</strong><br/>Paste a flat link or area to map stations, AQI & flood telemetry.`
         )
         .addTo(group);
 

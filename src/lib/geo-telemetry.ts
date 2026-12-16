@@ -640,12 +640,12 @@ export async function geocodeIndianPlace(
 
   return {
     point: {
-      lat: anchor.lat + ((cleaned.length % 7) - 3) * 0.012,
-      lng: anchor.lng + ((cleaned.length % 5) - 2) * 0.014,
-      label: `${cleaned || city} (${city} Center Approx)`,
+      lat: anchor.lat,
+      lng: anchor.lng,
+      label: `${cleaned || city} (Location Unverified)`,
     },
     live: false,
-    confidence: "SUBURB_CENTROID_APPROX",
+    confidence: "UNVERIFIED_LOCATION",
   };
 }
 
@@ -850,7 +850,16 @@ function classifyAqi(aqi: number | null): string {
   return "Severe";
 }
 
+const TELEMETRY_CACHE = new Map<string, { ts: number; data: TelemetrySnapshot }>();
+const TELEMETRY_TTL_MS = 5 * 60 * 1000;
+
 export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<TelemetrySnapshot> {
+  const cacheKey = `${point.lat.toFixed(3)},${point.lng.toFixed(3)}`;
+  const cached = TELEMETRY_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.ts < TELEMETRY_TTL_MS) {
+    return cached.data;
+  }
+
   // 1. Live AQI + 5-point Elevation basin check via Open-Meteo (no key required)
   const aqiUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${point.lat.toFixed(4)}&longitude=${point.lng.toFixed(4)}&current=us_aqi,pm10,pm2_5`;
   const elevLats = [
@@ -931,26 +940,34 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
       )
     : Promise.resolve(null);
 
-  const fetchArcAndNomFallback = () =>
-    Promise.all([
-      Promise.all(
-        arcGroups.map((g) => {
-          const u = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&category=${encodeURIComponent(
-            g.cats
-          )}&location=${point.lng.toFixed(5)},${point.lat.toFixed(5)}&distance=${g.distance}&maxLocations=${g.max}&outFields=PlaceName,Type,Distance`;
-          return fetchJsonWithTimeout<{ candidates?: ArcPoiCandidate[] }>(u, 4500);
-        })
-      ),
-      Promise.all(
-        nomSupplements.map((ns) => {
-          const dNom = ns.wide
-            ? vbWide
-            : `${(point.lng - 0.028).toFixed(5)},${(point.lat + 0.028).toFixed(5)},${(point.lng + 0.028).toFixed(5)},${(point.lat - 0.028).toFixed(5)}`;
-          const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(ns.q)}&bounded=1&viewbox=${dNom}&limit=5`;
-          return fetchJsonWithTimeout<NomPoiRow[]>(u, 3800);
-        })
-      ),
-    ]);
+  const fetchArcAndNomFallback = async (): Promise<
+    [Array<{ candidates?: ArcPoiCandidate[] } | null>, Array<NomPoiRow[] | null>]
+  > => {
+    const arcRes = await Promise.all(
+      arcGroups.map((g) => {
+        const u = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&category=${encodeURIComponent(
+          g.cats
+        )}&location=${point.lng.toFixed(5)},${point.lat.toFixed(5)}&distance=${g.distance}&maxLocations=${g.max}&outFields=PlaceName,Type,Distance`;
+        return fetchJsonWithTimeout<{ candidates?: ArcPoiCandidate[] }>(u, 4200);
+      })
+    );
+
+    // Only hit Nominatim selectively (max 2 queries) for categories ArcGIS doesn't cover well (bus stops, open street markets)
+    // to stay well within public Nominatim 1 req/s rate limits across concurrent users.
+    const arcStationCount = arcRes[0]?.candidates?.length ?? 0;
+    const selectiveIndices = [1, 4, ...(arcStationCount < 2 ? [0] : [])].slice(0, 2);
+    const nomRes: Array<NomPoiRow[] | null> = nomSupplements.map(() => null);
+    for (const idx of selectiveIndices) {
+      const ns = nomSupplements[idx];
+      const dNom = ns.wide
+        ? vbWide
+        : `${(point.lng - 0.028).toFixed(5)},${(point.lat + 0.028).toFixed(5)},${(point.lng + 0.028).toFixed(5)},${(point.lat - 0.028).toFixed(5)}`;
+      const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(ns.q)}&bounded=1&viewbox=${dNom}&limit=5`;
+      nomRes[idx] = await fetchJsonWithTimeout<NomPoiRow[]>(u, 3200);
+    }
+
+    return [arcRes, nomRes];
+  };
 
   const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=geosearch&gsradius=3500&gscoord=${point.lat.toFixed(
     5
@@ -1031,6 +1048,7 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
 
   const withTravelTimes = (poi: NearbyPOI): NearbyPOI => ({
     ...poi,
+    source: poi.source || "live",
     walkMinutes: Math.max(1, Math.round(((poi.distanceMeters / 1000) / 4.5) * 60)),
     autoMinutes: Math.max(2, Math.round(((poi.distanceMeters / 1000) / 18) * 60) + 1),
     googleMapsUrl: poi.googleMapsUrl || buildGoogleMapsPlaceUrl(poi.name, poi.lat, poi.lng),
@@ -1153,7 +1171,7 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     if (distMeters <= 3800 && !pois.some((p) => p.category === fb.category && p.name.toLowerCase().includes(fb.name.split(" ")[0].toLowerCase()))) {
       const catCount = pois.filter((p) => p.category === fb.category).length;
       if (catCount < 2) {
-        pois.push(withTravelTimes({ ...fb, distanceMeters: distMeters }));
+        pois.push(withTravelTimes({ ...fb, source: "regional_anchor", distanceMeters: distMeters }));
       }
     }
   }
@@ -1314,7 +1332,7 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
   }
   featuredPois.sort((a, b) => a.distanceMeters - b.distanceMeters);
 
-  return {
+  const snapshot: TelemetrySnapshot = {
     aqi,
     aqiCategory: classifyAqi(aqi),
     pm25,
@@ -1342,4 +1360,14 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
       ? "LIVE_OPEN_METEO_OSM"
       : "FALLBACK_ESTIMATE",
   };
+
+  if (snapshot.sourceMode !== "FALLBACK_ESTIMATE") {
+    TELEMETRY_CACHE.set(cacheKey, { ts: Date.now(), data: snapshot });
+    if (TELEMETRY_CACHE.size > 200) {
+      const oldestKey = TELEMETRY_CACHE.keys().next().value;
+      if (oldestKey) TELEMETRY_CACHE.delete(oldestKey);
+    }
+  }
+
+  return snapshot;
 }

@@ -59,28 +59,75 @@ export default function BulkCompareView({
   const [bulkResult, setBulkResult] = useState<BulkAuditResult | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<"score" | "cost" | "commute">("score");
+  const [progressText, setProgressText] = useState<string | null>(null);
 
   const handleRunBulk = async (e?: React.FormEvent) => {
     e?.preventDefault();
     setLoading(true);
     setError(null);
+    setProgressText("Starting shortlist audit…");
     try {
-      const res = await fetch("/api/bulk-audit", {
+      const res = await fetch("/api/bulk-audit?stream=1", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rawText, city, workplace }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Bulk audit failed.");
+      if (!res.ok || !res.body) {
+        const data = await res.json().catch(() => ({}));
+        setError((data as { error?: string }).error || "Bulk audit failed.");
         return;
       }
-      setBulkResult(data.result);
-      setSelectedId(data.result.winnerId);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      const streamedReports: AuditReport[] = [];
+      const rowErrors: string[] = [];
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const evt = JSON.parse(line) as {
+            type: string;
+            index?: number;
+            total?: number;
+            report?: AuditReport;
+            result?: BulkAuditResult;
+            listingInput?: string;
+            error?: string;
+          };
+          if (evt.type === "report" && evt.report) {
+            streamedReports.push(evt.report);
+            setProgressText(`Audited ${streamedReports.length} of ${evt.total || streamedReports.length} flats…`);
+            setBulkResult({
+              workplace: workplace || "City Hub",
+              city,
+              auditedAt: new Date().toISOString(),
+              winnerId: streamedReports[0].id,
+              worstTrapId: streamedReports[streamedReports.length - 1].id,
+              reports: [...streamedReports],
+            });
+          } else if (evt.type === "row_error") {
+            rowErrors.push(evt.listingInput || `Row ${(evt.index ?? 0) + 1}`);
+          } else if (evt.type === "done" && evt.result) {
+            setBulkResult(evt.result);
+            setSelectedId(evt.result.winnerId);
+          }
+        }
+      }
+      if (rowErrors.length > 0) {
+        setError(`Completed with ${rowErrors.length} failed row(s): ${rowErrors.join(", ")}`);
+      }
     } catch {
-      setError("Network error running bulk shortlist audit.");
+      setError("Network error running bulk shortlist audit. Try fewer flats or check connection.");
     } finally {
       setLoading(false);
+      setProgressText(null);
     }
   };
 
@@ -105,19 +152,24 @@ export default function BulkCompareView({
       "Flood Risk",
       "Flags",
     ].join(",");
+    const sanitizeCsvCell = (val: string | number) => {
+      const s = String(val);
+      const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const rows = bulkResult.reports.map((r) =>
       [
-        `"${r.propertyTitle.replace(/"/g, '""')}"`,
-        `"${r.locality.replace(/"/g, '""')}"`,
+        sanitizeCsvCell(r.propertyTitle),
+        sanitizeCsvCell(r.locality),
         r.truthScore,
-        r.riskTier,
+        sanitizeCsvCell(r.riskTier),
         r.monthlyCost.advertisedRent,
         r.monthlyCost.totalTrueMonthly,
         r.monthlyCost.hiddenInflationPct,
         r.commute.peakMinutes,
         r.telemetry.aqi ?? "",
-        r.telemetry.floodRisk,
-        `"${r.flags.map((f) => f.title).join(" | ").replace(/"/g, '""')}"`,
+        sanitizeCsvCell(r.telemetry.floodRisk),
+        sanitizeCsvCell(r.flags.map((f) => f.title).join(" | ")),
       ].join(",")
     );
     const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv;charset=utf-8" });
@@ -126,6 +178,7 @@ export default function BulkCompareView({
     a.href = url;
     a.download = `FlatLens-Bulk-Shortlist-${bulkResult.city}.csv`;
     a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const sortedReports = bulkResult
@@ -230,7 +283,7 @@ export default function BulkCompareView({
                 ) : (
                   <Play className="w-4 h-4" />
                 )}
-                <span>{loading ? "Auditing Shortlist…" : "Audit & Rank All Flats"}</span>
+                <span>{loading ? progressText || "Auditing Shortlist…" : "Audit & Rank All Flats"}</span>
               </button>
             </div>
           </div>

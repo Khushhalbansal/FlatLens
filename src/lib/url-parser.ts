@@ -111,15 +111,36 @@ function extractMoneySignals(text: string): {
       " "
     );
   } else {
-    const preMaint = working.match(
-      /(?:\+\s*)?(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?\s*(?:\/\s*m(?:o|onth)?\s*)?(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\b/i
+    const postMaint = working.match(
+      /\b(?:monthly\s*maint(?:enance)?|maint(?:enance)?|soc(?:iety)?\s*charges?)\b\s*[:=|\-\n\s]*(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)(?![\d.])(?:\s*(k|lac|lakh|lakhs|l)\b)?(?!(?:\s*[a-z]*)*\b(?:dep(?:osit)?|security|rent)\b|\s*(?:k|lac|lakh|lakhs|l)\b\s*(?:dep(?:osit)?|security|rent|maint(?:enance)?)\b)/i
     );
-    const postMaint = !preMaint
-      ? working.match(
-          /\b(?:monthly\s*maint(?:enance)?|maint(?:enance)?|soc(?:iety)?\s*charges?)\s*[:=|\-\n\s]+(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i
+    const postMaintStrict = working.match(
+      /\b(?:monthly\s*maint(?:enance)?|maint(?:enance)?|soc(?:iety)?\s*charges?)\b(?:\s*[:=|\-\n]|\s+is|\s+are|\s+of)?\s*(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)(?![\d.])(?:\s*(k|lac|lakh|lakhs|l)\b)?(?!\s*(?:dep(?:osit)?|security|rent)\b)/i
+    );
+    const preMaint = working.match(
+      /(?:^|[+\s,|/(])(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)(?![\d.])(?:\s*(k|lac|lakh|lakhs|l)\b)?\s*(?:\/\s*m(?:o|onth)?\s*)?(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\b/i
+    );
+    // Reject preMaint if a different keyword like "deposit 200000" sits right before the number
+    const preMaintPrefix =
+      preMaint && preMaint.index !== undefined
+        ? working.slice(Math.max(0, preMaint.index - 22), preMaint.index)
+        : "";
+    const safePreMaint =
+      preMaint && !/\b(?:rent|deposit|dep|security|brokerage)\b\s*[:=-]?\s*$/i.test(preMaintPrefix)
+        ? preMaint
+        : null;
+    const maintMatch =
+      (postMaintStrict &&
+      !/\b(?:dep(?:osit)?|security|rent)\b/i.test(
+        working.slice(
+          (postMaintStrict.index ?? 0) + postMaintStrict[0].length,
+          (postMaintStrict.index ?? 0) + postMaintStrict[0].length + 14
         )
-      : null;
-    const maintMatch = preMaint || postMaint;
+      )
+        ? postMaintStrict
+        : null) ||
+      postMaint ||
+      safePreMaint;
     if (maintMatch) {
       maintenance = parseIndianMoney(maintMatch[1], maintMatch[2]);
       working = working.replace(maintMatch[0], " ");
@@ -127,15 +148,28 @@ function extractMoneySignals(text: string): {
   }
 
   let deposit: number | undefined;
-  const preDep = working.match(
-    /(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l|cr)?\s*(?:dep(?:osit)?|security)\b/i
+  const postDepRaw = working.match(
+    /\b(?:security\s*dep(?:osit)?|dep(?:osit)?|security)\b(?:\s*[:=|\-\n]|\s+is|\s+payable\s+is|\s+of)?\s*(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)(?![\d.])(?:\s*(k|lac|lakh|lakhs|l|cr)\b)?/i
   );
-  const postDep = !preDep
-    ? working.match(
-        /\b(?:security\s*dep(?:osit)?|dep(?:osit)?|security)\s*[:=|\-\n\s]*(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l|cr)?/i
-      )
-    : null;
-  const depMatch = preDep || postDep;
+  const postDep =
+    postDepRaw &&
+    !/^\s*(?:rent|maint(?:enance)?)\b/i.test(
+      working.slice((postDepRaw.index ?? 0) + postDepRaw[0].length, (postDepRaw.index ?? 0) + postDepRaw[0].length + 16)
+    )
+      ? postDepRaw
+      : null;
+  const preDepRaw = working.match(
+    /(?:^|[+\s,|/(])(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)(?:\s*(k|lac|lakh|lakhs|l|cr)\b)?\s*(?:dep(?:osit)?|security)\b/i
+  );
+  const preDepPrefix =
+    preDepRaw && preDepRaw.index !== undefined
+      ? working.slice(Math.max(0, preDepRaw.index - 22), preDepRaw.index)
+      : "";
+  const preDep =
+    preDepRaw && !/\b(?:rent|maint(?:enance)?|brokerage)\b\s*[:=-]?\s*$/i.test(preDepPrefix)
+      ? preDepRaw
+      : null;
+  const depMatch = postDep || preDep;
   if (depMatch) {
     const depCandidate = parseIndianMoney(depMatch[1], depMatch[2]);
     if (depCandidate !== undefined && depCandidate >= 1000 && depCandidate <= 50_000_000) {
@@ -147,7 +181,7 @@ function extractMoneySignals(text: string): {
   let rent: number | undefined;
   const rawRentMatches = Array.from(
     working.matchAll(
-      /(?:\b(?:rent|price|asking)\b\s*[:=|\-\n\s]*(?:₹|rs\.?|inr)?|(?:₹|rs\.?)\s*|for-rs-)(\d[\d,.]*)(?!\s*(?:bhk|rk|bath|bed|bedroom|photos|pics|km|min|floor|sqft|sq))\s*(k|lac|lakh|lakhs|l)?/gi
+      /(?:\b(?:rent|price|asking)\b\s*[:=|\-\n\s]*(?:₹|rs\.?|inr)?|(?:₹|rs\.?)\s*|for-rs-)(\d[\d,.]*)(?!\s*(?:bhk|rk|bath|bed|bedroom|photos|pics|km|min|floor|sqft|sq))(?:\s*(k|lac|lakh|lakhs|l)\b)?/gi
     )
   );
   for (const rm of rawRentMatches) {
@@ -272,6 +306,7 @@ interface SafeListingMeta {
   structuredMaintFlag?: boolean;
   structuredSqFt?: number;
   structuredBrokerageMonths?: number;
+  imageUrls?: string[];
 }
 
 const WAF_BLOCK_TITLE_RE =
@@ -284,6 +319,7 @@ function extractStructuredFromMarkdown(md: string): {
   structuredMaint?: number;
   structuredSqFt?: number;
   structuredBrokerageMonths?: number;
+  imageUrls?: string[];
 } {
   // 1. MagicBricks labels
   const addrMatch = md.match(/(?:^|\n|\|)\s*(?:-\s*)?Address\s*[\n|:]+\s*([^\n|]{4,160})/i);
@@ -307,18 +343,18 @@ function extractStructuredFromMarkdown(md: string): {
     : "";
 
   const rentM =
-    md.match(/(?:^|\n|\|)\s*Rent\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)(?!\s*(?:bhk|rk|bath|bed))\s*(k|lac|lakh|lakhs|l)?/i) ||
+    md.match(/(?:^|\n|\|)\s*Rent\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)(?!\s*(?:bhk|rk|bath|bed))(?:\s*(k|lac|lakh|lakhs|l)\b)?/i) ||
     md.match(/\|\s*verified\s*\|\s*(?:₹|rs\.?)?\s*([\d,]{4,9})/i) ||
     md.match(/total monthly rent is Rs\.?\s*([\d,]{4,9})/i) ||
     md.match(/(?:₹|rs\.?)\s*([\d,]{4,9})(?:\s*(?:\/|\s*per\s*)?\s*(?:mo|month|pm))?/i);
 
   const depM =
-    md.match(/(?:Security\s*Deposit|Deposit)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i) ||
-    md.match(/security deposit payable is Rs\.?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i);
+    md.match(/(?:Security\s*Deposit|Deposit)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)(?:\s*(k|lac|lakh|lakhs|l)\b)?/i) ||
+    md.match(/security deposit payable is Rs\.?\s*(\d[\d,.]*)(?:\s*(k|lac|lakh|lakhs|l)\b)?/i);
 
   const maintM =
-    md.match(/(?:Monthly\s*Maintenance|Maintenance)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i) ||
-    md.match(/\|\s*Maintenance\s*\|\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i);
+    md.match(/(?:Monthly\s*Maintenance|Maintenance)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)(?:\s*(k|lac|lakh|lakhs|l)\b)?/i) ||
+    md.match(/\|\s*Maintenance\s*\|\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)(?:\s*(k|lac|lakh|lakhs|l)\b)?/i);
 
   const sqftM =
     md.match(/(?:Super\s*(?:Built[\s-]*up)?\s*Area|Built[\s-]*up\s*Area)\s*[\n|:]+\s*(\d{3,4})\s*sq/i) ||
@@ -438,6 +474,21 @@ function extractEmbeddedPortalMeta(html: string, hostname: string, rawPath = "")
     (hostname.includes("99acres") &&
       /\b(whitefield|indiranagar|koramangala|hinjewadi|gachibowli|baner|wakad|powai|thane|bhayandar)\b/i.test(rawPath));
 
+  const imageUrls: string[] = [];
+  const imgMatches = html.matchAll(
+    /https:\/\/(?:images|assets|img|mediacdn|housing-images|is1-\d+\.housingcdn|cdn\.nobroker|img\.staticmb|imagecdn\.99acres)[^"'\s<>)]+\.(?:jpg|jpeg|png|webp)(?:\?[^"'\s<>)]*)?/gi
+  );
+  const seenImgs = new Set<string>();
+  for (const m of imgMatches) {
+    const url = m[0];
+    if (/logo|icon|avatar|badge|banner|favicon|sprite/i.test(url)) continue;
+    if (!seenImgs.has(url)) {
+      seenImgs.add(url);
+      imageUrls.push(url);
+      if (imageUrls.length >= 6) break;
+    }
+  }
+
   return {
     ogTitle: titleMatch?.[1]?.trim(),
     ogDescription: [descMatch?.[1]?.trim(), ownerDesc].filter(Boolean).join(" ").trim(),
@@ -452,6 +503,7 @@ function extractEmbeddedPortalMeta(html: string, hostname: string, rawPath = "")
       grabJsonNum("BUILTUP_AREA") ??
       grabJsonNum("SUPER_AREA") ??
       grabJsonNum("builtUpArea"),
+    imageUrls: imageUrls.length > 0 ? imageUrls : undefined,
   };
 }
 
@@ -478,7 +530,14 @@ async function fetchSafeListingOgMeta(urlObj: URL): Promise<SafeListingMeta> {
       redirect: "follow",
     });
     clearTimeout(timer);
-    if (res.ok) {
+    const redirectedHost = (() => {
+      try {
+        return new URL(res.url).hostname.toLowerCase();
+      } catch {
+        return "";
+      }
+    })();
+    if (res.ok && redirectedHost && ALLOWED_PORTAL_HOSTS.has(redirectedHost)) {
       const html = (await res.text()).slice(0, 1_100_000);
       const parsedMeta = extractEmbeddedPortalMeta(html, hostLower, urlObj.pathname);
       const isBlockedHtml =
@@ -523,11 +582,19 @@ async function fetchSafeListingOgMeta(urlObj: URL): Promise<SafeListingMeta> {
           (fcTitle && WAF_BLOCK_TITLE_RE.test(fcTitle));
         if (!isCaptchaMd) {
           const mdParsed = extractStructuredFromMarkdown(fullMd);
+          const mdImgs = [
+            ...new Set(
+              [...fullMd.matchAll(/https:\/\/[^\s)"'<>]+\.(?:jpg|jpeg|png|webp)(?:\?[^\s)"'<>]*)?/gi)]
+                .map((m) => m[0])
+                .filter((u) => !/logo|icon|avatar|badge|banner|favicon|sprite/i.test(u))
+            ),
+          ].slice(0, 6);
           const mdExcerpt = fullMd.slice(0, 3200);
           if (mdExcerpt || fcTitle) {
             return {
               ogTitle: fcTitle,
               ogDescription: [fcData.data?.metadata?.description, mdExcerpt].filter(Boolean).join(" ").trim(),
+              imageUrls: mdImgs.length > 0 ? mdImgs : undefined,
               ...mdParsed,
             };
           }
@@ -599,6 +666,7 @@ export interface ParsedListing {
   brokerageProvided: boolean;
   brokerageIsOverride: boolean;
   claimedMetroMinutes: number | null;
+  imageUrls?: string[];
   combinedRawText: string;
 }
 
@@ -619,6 +687,7 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
   let metaMaintFalse = false;
   let metaSqFt: number | undefined;
   let metaBrokerageMonths: number | undefined;
+  let imageUrls: string[] | undefined;
 
   if (/^https?:\/\//i.test(raw)) {
     try {
@@ -656,6 +725,9 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
       if (meta.structuredSqFt && meta.structuredSqFt >= 150) metaSqFt = meta.structuredSqFt;
       if (meta.structuredBrokerageMonths !== undefined) {
         metaBrokerageMonths = meta.structuredBrokerageMonths;
+      }
+      if (meta.imageUrls && meta.imageUrls.length > 0) {
+        imageUrls = meta.imageUrls;
       }
 
       if (meta.ogTitle) {
@@ -796,8 +868,33 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
     brokerageProvided,
     brokerageIsOverride: hasUserBrokOverride,
     claimedMetroMinutes,
+    imageUrls,
     combinedRawText: identityText,
   };
+}
+
+export function splitCsvRow(row: string): string[] {
+  const cols: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < row.length; i++) {
+    const ch = row[i];
+    if (ch === '"') {
+      if (inQuotes && row[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === "," && !inQuotes) {
+      cols.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  cols.push(cur.trim());
+  return cols;
 }
 
 export function parseBulkLines(rawText: string, city: CityName, workplace: string): AuditInput[] {
@@ -808,14 +905,14 @@ export function parseBulkLines(rawText: string, city: CityName, workplace: strin
 
   // Detect CSV header
   if (lines.length >= 2 && lines[0].includes(",") && /listing|title|url|address|rent/i.test(lines[0])) {
-    const headers = lines[0].split(",").map((h) => h.trim().toLowerCase());
-    return lines.slice(1, 16).map((row) => {
-      const cols = row.split(",").map((c) => c.trim());
+    const headers = splitCsvRow(lines[0]).map((h) => h.toLowerCase());
+    return lines.slice(1, 13).map((row) => {
+      const cols = splitCsvRow(row);
       const getCol = (names: string[]) => {
         const idx = headers.findIndex((h) => names.some((n) => h.includes(n)));
-        return idx >= 0 ? cols[idx] : "";
+        return idx >= 0 ? cols[idx] || "" : "";
       };
-      const listingInput = getCol(["listing", "url", "title", "address", "society"]) || cols[0];
+      const listingInput = getCol(["listing", "url", "title", "address", "society"]) || cols[0] || "";
       const rentNum = Number.parseFloat(getCol(["rent", "price"]));
       const maintNum = Number.parseFloat(getCol(["maint"]));
       const depNum = Number.parseFloat(getCol(["dep"]));
@@ -824,15 +921,15 @@ export function parseBulkLines(rawText: string, city: CityName, workplace: strin
         listingInput,
         workplace,
         city,
-        advertisedRent: Number.isFinite(rentNum) ? rentNum : undefined,
-        maintenance: Number.isFinite(maintNum) ? maintNum : undefined,
-        deposit: Number.isFinite(depNum) ? depNum : undefined,
-        claimedMetroMinutes: Number.isFinite(metroNum) ? metroNum : undefined,
+        advertisedRent: Number.isFinite(rentNum) && rentNum >= 0 ? rentNum : undefined,
+        maintenance: Number.isFinite(maintNum) && maintNum >= 0 ? maintNum : undefined,
+        deposit: Number.isFinite(depNum) && depNum >= 0 ? depNum : undefined,
+        claimedMetroMinutes: Number.isFinite(metroNum) && metroNum >= 0 ? metroNum : undefined,
       };
     });
   }
 
-  return lines.slice(0, 15).map((line) => ({
+  return lines.slice(0, 12).map((line) => ({
     listingInput: line,
     workplace,
     city,

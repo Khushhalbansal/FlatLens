@@ -5,19 +5,21 @@ interface LeaseRule {
   clauseTitle: string;
   pattern: RegExp;
   severity: "high" | "medium" | "low";
-  estimatedFinancialRiskInr: number;
+  estimatedFinancialRiskInr?: number;
   whyDangerous: string;
   fairCounterClause: string;
 }
 
-const LEASE_RULES: LeaseRule[] = [
+const LEASE_RULES: Array<
+  Omit<LeaseRule, "estimatedFinancialRiskInr"> & { rentMonths?: number; fixedRiskInr?: number }
+> = [
   {
     id: "painting-deduction",
     clauseTitle: "Blanket 1-Month Painting / Cleaning Deduction",
     pattern:
       /(?:one\s*month|1\s*month|full\s*month|mandatory|automatic).{0,45}(?:paint(?:ing)?|whitewash|deep\s*clean)/i,
     severity: "high",
-    estimatedFinancialRiskInr: 40000,
+    rentMonths: 1,
     whyDangerous:
       "Landlords routinely deduct an entire month's rent for painting even after a clean 11-month stay, regardless of actual wall condition.",
     fairCounterClause:
@@ -27,9 +29,9 @@ const LEASE_RULES: LeaseRule[] = [
     id: "lock-in-forfeit",
     clauseTitle: "One-Sided Lock-In Deposit Forfeiture",
     pattern:
-      /(?:lock[- ]?in|minimum\s*stay).{0,80}(?:forfeit|entire\s*deposit|remaining\s*months|pay\s*full\s*rent)/i,
+      /(?:lock[- ]?in|minimum\s*stay).{0,80}(?:forfeit|entire\s*deposit|remaining\s*months|pay\s*full\s*rent|lost\s*on\s*early\s*exit)/i,
     severity: "high",
-    estimatedFinancialRiskInr: 120000,
+    rentMonths: 3,
     whyDangerous:
       "Allows the landlord to forfeit your full security deposit or demand remaining lock-in rent even if you relocate due to job loss or major plumbing/seepage defects.",
     fairCounterClause:
@@ -41,7 +43,7 @@ const LEASE_RULES: LeaseRule[] = [
     pattern:
       /(?:10\s*%|12\s*%|15\s*%|ten\s*percent|twelve\s*percent).{0,45}(?:escalat|increas|hike|renew)/i,
     severity: "medium",
-    estimatedFinancialRiskInr: 48000,
+    rentMonths: 1.2,
     whyDangerous:
       "A mandatory 10–15% yearly hike compounds far above inflation and locks you into above-market rent on renewal.",
     fairCounterClause:
@@ -51,11 +53,11 @@ const LEASE_RULES: LeaseRule[] = [
     id: "asymmetric-notice",
     clauseTitle: "Asymmetric Notice Period or Unilateral Eviction",
     pattern:
-      /(?:15\s*days?\s*notice\s*by\s*(?:owner|landlord)|evict\s*without\s*reason|landlord\s*may\s*terminate\s*at\s*any\s*time)/i,
+      /(?:(?:15|7)\s*days?\s*notice\s*by\s*(?:owner|landlord)|evict\s*without\s*reason|landlord\s*may\s*terminate\s*at\s*any\s*time|vacate\s*immediately\s*without\s*notice)/i,
     severity: "high",
-    estimatedFinancialRiskInr: 35000,
+    rentMonths: 1,
     whyDangerous:
-      "Lets the landlord ask you to vacate abruptly while requiring 2 months' notice from you.",
+      "Lets the landlord ask you to vacate abruptly while requiring 1–2 months' notice from you.",
     fairCounterClause:
       "Both Landlord and Tenant shall provide an identical, mutual 60-day (or 30-day) written notice period after any lock-in period.",
   },
@@ -63,9 +65,9 @@ const LEASE_RULES: LeaseRule[] = [
     id: "unannounced-entry",
     clauseTitle: "Unrestricted Landlord Entry / Privacy Violation",
     pattern:
-      /(?:right\s*to\s*enter\s*at\s*any\s*time|inspect\s*without\s*notice|retain\s*duplicate\s*key)/i,
+      /(?:right\s*to\s*enter\s*at\s*any\s*time|inspect\s*without\s*(?:prior\s*)?notice|retain\s*duplicate\s*key)/i,
     severity: "medium",
-    estimatedFinancialRiskInr: 0,
+    fixedRiskInr: 0,
     whyDangerous:
       "Gives the landlord or broker permission to enter your flat unannounced or hold active keys without consent.",
     fairCounterClause:
@@ -77,7 +79,7 @@ const LEASE_RULES: LeaseRule[] = [
     pattern:
       /(?:all\s*repairs|any\s*repair|seepage|plumbing|geyser|electrical\s*fault).{0,50}(?:borne\s*by\s*tenant|tenant['’]?s\s*cost|sole\s*responsibility\s*of\s*tenant)/i,
     severity: "high",
-    estimatedFinancialRiskInr: 25000,
+    fixedRiskInr: 25000,
     whyDangerous:
       "Makes you pay for pre-existing seepage, pipeline leaks, or structural wear that legally belong to the property owner.",
     fairCounterClause:
@@ -89,7 +91,7 @@ const LEASE_RULES: LeaseRule[] = [
     pattern:
       /(?:deposit\s*(?:shall\s*be\s*)?refund(?:ed)?\s*(?:within\s*(?:30|45|60|90)\s*days|after\s*deducting|in\s*due\s*course))/i,
     severity: "high",
-    estimatedFinancialRiskInr: 50000,
+    rentMonths: 1.5,
     whyDangerous:
       "Once you hand over keys and leave the city, chasing a deposit for 30–60 days leads to arbitrary cuts and ghosting.",
     fairCounterClause:
@@ -101,7 +103,7 @@ const LEASE_RULES: LeaseRule[] = [
     pattern:
       /(?:token\s*(?:amount|advance)|booking\s*amount).{0,50}(?:non[- ]?refundable|forfeited)/i,
     severity: "high",
-    estimatedFinancialRiskInr: 25000,
+    fixedRiskInr: 25000,
     whyDangerous:
       "If the landlord rejects your draft clauses or hides society rules after taking a token, you lose the entire booking amount.",
     fairCounterClause:
@@ -113,7 +115,7 @@ const LEASE_RULES: LeaseRule[] = [
     pattern:
       /(?:move[- ]?in|shifting|elevator\s*usage|society\s*transfer)\s*(?:charge|fee|levy)/i,
     severity: "low",
-    estimatedFinancialRiskInr: 8000,
+    fixedRiskInr: 8000,
     whyDangerous:
       "Many gated societies charge ₹3,000–₹10,000 non-refundable shifting fees that brokers fail to mention upfront.",
     fairCounterClause:
@@ -121,24 +123,47 @@ const LEASE_RULES: LeaseRule[] = [
   },
 ];
 
-export function scanLeaseAgreement(rawText: string): LeaseAnalysisResult {
+function extractLeaseRentInr(text: string): number {
+  const m = text.match(/(?:monthly\s*)?rent\s*(?:of|is|:|-)?\s*(?:₹|rs\.?|inr)?\s*([\d,]{4,7})/i)
+    || text.match(/(?:₹|rs\.?|inr)\s*([\d,]{4,7})\s*(?:\/|\s*per)?\s*month/i);
+  if (m?.[1]) {
+    const val = Number.parseInt(m[1].replace(/,/g, ""), 10);
+    if (val >= 3000 && val <= 500_000) return val;
+  }
+  return 30000;
+}
+
+export function scanLeaseAgreement(rawText: string, overrideRent?: number): LeaseAnalysisResult {
   const text = rawText.trim();
+  const baseRent =
+    overrideRent && Number.isFinite(overrideRent) && overrideRent >= 3000
+      ? overrideRent
+      : extractLeaseRentInr(text);
   const traps: LeaseTrapItem[] = [];
 
   for (const rule of LEASE_RULES) {
     const match = text.match(rule.pattern);
     if (match) {
       const idx = match.index ?? 0;
+      const preceding = text.slice(Math.max(0, idx - 32), idx);
+      // Skip explicit negations like "no painting deduction applies" or "without lock-in forfeiture"
+      if (/\b(?:no|not|nil|zero|never|without|waived|no\s+mandatory)\b[^.\n]{0,18}$/i.test(preceding)) {
+        continue;
+      }
       const start = Math.max(0, idx - 35);
       const end = Math.min(text.length, idx + match[0].length + 45);
       const excerpt = (start > 0 ? "…" : "") + text.slice(start, end).trim() + (end < text.length ? "…" : "");
+      const estimatedFinancialRiskInr =
+        rule.rentMonths !== undefined
+          ? Math.round(baseRent * rule.rentMonths)
+          : rule.fixedRiskInr ?? 0;
 
       traps.push({
         id: rule.id,
         clauseTitle: rule.clauseTitle,
         matchedExcerpt: excerpt,
         severity: rule.severity,
-        estimatedFinancialRiskInr: rule.estimatedFinancialRiskInr,
+        estimatedFinancialRiskInr,
         whyDangerous: rule.whyDangerous,
         fairCounterClause: rule.fairCounterClause,
       });
@@ -147,12 +172,13 @@ export function scanLeaseAgreement(rawText: string): LeaseAnalysisResult {
 
   // Check missing PAN / HRA protection
   if (!/\bpan\b/i.test(text) && text.length > 120) {
+    const trimmedRisk = Math.round(baseRent);
     traps.push({
       id: "missing-pan-hra",
       clauseTitle: "Landlord PAN Missing (HRA Tax Exemption Risk)",
       matchedExcerpt: "No Landlord PAN clause detected in draft text.",
       severity: "medium",
-      estimatedFinancialRiskInr: 30000,
+      estimatedFinancialRiskInr: Math.min(45000, trimmedRisk),
       whyDangerous:
         "If annual rent exceeds ₹1,00,000 (₹8,333/mo), your employer requires the Landlord's PAN to claim HRA tax exemption.",
       fairCounterClause:

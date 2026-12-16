@@ -17,7 +17,7 @@ chrome.storage.sync.get(
 );
 
 useLocalBtn.addEventListener("click", () => {
-  hostInput.value = "http://localhost:3099";
+  hostInput.value = "http://localhost:3000";
 });
 
 useProdBtn.addEventListener("click", () => {

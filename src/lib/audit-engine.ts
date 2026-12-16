@@ -5,9 +5,49 @@ import {
   geocodeIndianPlace,
   resolveExactListingPoint,
 } from "./geo-telemetry";
-import type { AuditInput, AuditReport, BulkAuditResult } from "./types";
+import type { AuditInput, AuditReport, BulkAuditResult, CommuteReality, TelemetrySnapshot } from "./types";
 import { parseListingInput } from "./url-parser";
 import { findLocalityAdvisory, findMatchingSociety } from "./vault-store";
+
+const EMPTY_TELEMETRY: TelemetrySnapshot = {
+  aqi: null,
+  aqiCategory: "Unavailable",
+  pm25: null,
+  pm10: null,
+  elevationMeters: null,
+  surroundingMinElevation: null,
+  elevationDeltaMeters: null,
+  floodRisk: "Moderate",
+  floodReason: "Location unverified — provide a specific society, road, or listing URL.",
+  nearbyMetroCount: 0,
+  nearestMetroName: null,
+  nearestMetroKm: null,
+  nearbyHospitalCount: 0,
+  nearbySchoolCount: 0,
+  nearbySupermarketCount: 0,
+  nearbyMallCount: 0,
+  nearbyMarketCount: 0,
+  nearbyPharmacyCount: 0,
+  nearbyParkCount: 0,
+  nearbyAreas: [],
+  pois: [],
+  sourceMode: "FALLBACK_ESTIMATE",
+};
+
+const EMPTY_COMMUTE: CommuteReality = {
+  hasWorkplace: false,
+  claimedMinutes: null,
+  claimedText: "Not stated in listing",
+  offPeakMinutes: 0,
+  peakMinutes: 0,
+  walkingToTransitMinutes: 0,
+  distanceKm: 0,
+  slowdownMultiplier: null,
+  routeSummary: "Location unverified — enter a valid locality or adjust pin on the map.",
+  chokepointWarning: "Location unverified",
+  routeCoordinates: [],
+  sourceMode: "NOT_APPLICABLE",
+};
 
 export async function runPropertyTruthAudit(input: AuditInput): Promise<AuditReport> {
   const parsed = await parseListingInput(input);
@@ -23,28 +63,36 @@ export async function runPropertyTruthAudit(input: AuditInput): Promise<AuditRep
     findMatchingSociety(`${parsed.propertyTitle} ${parsed.localityQuery}`, parsed.city),
   ]);
 
+  const locationResolved =
+    parsed.isUserOverridePin || originGeo.confidence !== "UNVERIFIED_LOCATION";
+
   const [telemetry, localityAdvisory] = await Promise.all([
-    fetchHyperlocalTelemetry(originGeo.point),
+    locationResolved ? fetchHyperlocalTelemetry(originGeo.point) : Promise.resolve(EMPTY_TELEMETRY),
     findLocalityAdvisory(originGeo.point.label, parsed.city),
   ]);
 
   const nearestTransitPoi = telemetry.pois.find((p) => p.category === "metro" || p.category === "bus") ?? null;
+  const destResolved =
+    destGeo && destGeo.confidence !== "UNVERIFIED_LOCATION" ? destGeo.point : null;
 
-  const commute = await computeCommuteReality(
-    originGeo.point,
-    destGeo ? destGeo.point : null,
-    parsed.city,
-    parsed.claimedMetroMinutes,
-    telemetry.nearestMetroName,
-    telemetry.nearestMetroKm,
-    nearestTransitPoi ? { lat: nearestTransitPoi.lat, lng: nearestTransitPoi.lng } : null
-  );
+  const commute = locationResolved
+    ? await computeCommuteReality(
+        originGeo.point,
+        destResolved,
+        parsed.city,
+        parsed.claimedMetroMinutes,
+        telemetry.nearestMetroName,
+        telemetry.nearestMetroKm,
+        nearestTransitPoi ? { lat: nearestTransitPoi.lat, lng: nearestTransitPoi.lng } : null
+      )
+    : EMPTY_COMMUTE;
 
   const forensic = analyzeBrokerClickbaitAndCosts(
     parsed,
     commute,
     telemetry,
-    societyHistory
+    societyHistory,
+    locationResolved
   );
 
   const cleanLocalityParts: string[] = [];
@@ -68,10 +116,12 @@ export async function runPropertyTruthAudit(input: AuditInput): Promise<AuditRep
     propertyTitle: parsed.propertyTitle,
     locality: cleanLocality,
     locationConfidence: parsed.isUserOverridePin ? "EXACT_BUILDING_GPS" : originGeo.confidence,
+    locationResolved,
     bhkLabel: parsed.bhkLabel,
     areaSqFt: parsed.areaSqFt,
+    imageUrls: parsed.imageUrls,
     propertyPoint: { ...originGeo.point, label: cleanLocality },
-    workplacePoint: destGeo ? destGeo.point : null,
+    workplacePoint: destResolved,
     truthScore: forensic.truthScore,
     riskTier: forensic.riskTier,
     subScores: forensic.subScores,
@@ -88,12 +138,14 @@ export async function runPropertyTruthAudit(input: AuditInput): Promise<AuditRep
 
 export async function runBulkTruthAudit(inputs: AuditInput[]): Promise<BulkAuditResult> {
   const limited = inputs.slice(0, 12);
-  // Run in small batches of 3 to avoid external free API throttling
+  // Concurrency 2 avoids public Nominatim bursts and stays well inside serverless timeouts
   const reports: AuditReport[] = [];
-  for (let i = 0; i < limited.length; i += 3) {
-    const chunk = limited.slice(i, i + 3);
-    const results = await Promise.all(chunk.map((item) => runPropertyTruthAudit(item)));
-    reports.push(...results);
+  for (let i = 0; i < limited.length; i += 2) {
+    const chunk = limited.slice(i, i + 2);
+    const settled = await Promise.allSettled(chunk.map((item) => runPropertyTruthAudit(item)));
+    for (const s of settled) {
+      if (s.status === "fulfilled") reports.push(s.value);
+    }
   }
 
   let winnerId: string | null = null;

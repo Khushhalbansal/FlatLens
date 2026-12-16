@@ -159,6 +159,35 @@ export default function SingleAuditView({
     }
   };
 
+  const handleAuditListingPhotos = async (urls: string[]) => {
+    setPhotoBusy(true);
+    try {
+      const existingHashes = photos.map((p) => ({ fileName: p.fileName, dHash: p.dHash }));
+      const next: PhotoForensicReport[] = [];
+      for (let i = 0; i < Math.min(urls.length, 6); i++) {
+        try {
+          const r = await fetch(`/api/photo-proxy?url=${encodeURIComponent(urls[i])}`);
+          if (!r.ok) continue;
+          const blob = await r.blob();
+          const ext = blob.type.split("/")[1] || "jpg";
+          const file = new File([blob], `listing-photo-${i + 1}.${ext}`, { type: blob.type });
+          const res = await analyzeListingPhoto(file, [
+            ...existingHashes,
+            ...next.map((n) => ({ fileName: n.fileName, dHash: n.dHash })),
+          ]);
+          next.push(res);
+        } catch {
+          // Skip unfetchable single image
+        }
+      }
+      if (next.length > 0) {
+        setPhotos((prev) => [...next, ...prev].slice(0, 8));
+      }
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
   const handleSaveAudit = async () => {
     if (!report) return;
     setSaveState("saving");
@@ -177,7 +206,7 @@ export default function SingleAuditView({
 
   const scoreRingOffset = report ? 169.6 - (169.6 * report.truthScore) / 100 : 169.6;
   const scoreStrokeColor =
-    !report
+    !report || report.riskTier === "INSUFFICIENT DATA"
       ? "text-slate-300"
       : report.truthScore >= 76
         ? "text-emerald-600"
@@ -405,11 +434,13 @@ export default function SingleAuditView({
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className={`px-2 py-0.5 rounded border font-mono-num text-[11px] font-semibold ${report.riskTier === "LOW RISK"
-                      ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                      : report.riskTier === "MODERATE RISK"
-                        ? "bg-amber-50 border-amber-200 text-amber-700"
-                        : "bg-rose-50 border-rose-200 text-rose-700"
+                    className={`px-2 py-0.5 rounded border font-mono-num text-[11px] font-semibold ${report.riskTier === "INSUFFICIENT DATA"
+                      ? "bg-slate-100 border-slate-300 text-slate-700"
+                      : report.riskTier === "LOW RISK"
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                        : report.riskTier === "MODERATE RISK"
+                          ? "bg-amber-50 border-amber-200 text-amber-700"
+                          : "bg-rose-50 border-rose-200 text-rose-700"
                       }`}
                   >
                     {report.riskTier} · {report.portalSource.toUpperCase()}
@@ -451,6 +482,8 @@ export default function SingleAuditView({
                       ? "PIN: STREET MATCH"
                       : report.locationConfidence === "WEB_SEARCH_REFINED"
                       ? "PIN: WEB REFINED"
+                      : report.locationConfidence === "UNVERIFIED_LOCATION"
+                      ? "PIN: UNVERIFIED"
                       : "PIN: AREA APPROX"}
                   </span>
                 </p>
@@ -484,7 +517,7 @@ export default function SingleAuditView({
                   </svg>
                   <div className="absolute inset-0 flex flex-col items-center justify-center">
                     <span className="font-mono-num text-base font-bold text-slate-900 leading-none">
-                      {report.truthScore}
+                      {report.riskTier === "INSUFFICIENT DATA" ? "—" : report.truthScore}
                     </span>
                     <span className="font-mono-num text-[10px] text-slate-500 leading-none mt-0.5">
                       /100
@@ -532,7 +565,9 @@ export default function SingleAuditView({
               <div>
                 <span className="text-slate-500">Env Safety: </span>
                 <span className="font-mono-num font-semibold text-slate-900">
-                  {report.subScores.environmentalSafety}/100
+                  {report.locationResolved === false
+                    ? "Unrated"
+                    : `${report.subScores.environmentalSafety}/100`}
                 </span>
               </div>
               <div>
@@ -587,7 +622,7 @@ export default function SingleAuditView({
                 <div className="p-3.5 rounded-lg border border-slate-900 bg-white flex items-center justify-between">
                   <span className="text-xs font-medium text-slate-900">
                     {report.commute.hasWorkplace
-                      ? `Actual 9 AM Peak (${report.commute.distanceKm} km)`
+                      ? `${report.commute.sourceMode === "LIVE_GOOGLE_MAPS" ? "Live" : "Est."} 9 AM Peak (${report.commute.distanceKm} km)`
                       : "Daily Workplace Commute"}
                   </span>
                   <span className="font-mono-num text-sm font-bold text-slate-900">
@@ -995,24 +1030,39 @@ export default function SingleAuditView({
                       <span>Listing Photo Forensics (Perceptual dHash & Compression Check)</span>
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Drop broker photos from WhatsApp/portals to detect recycled duplicates, screenshot crops, or wide-angle stretch.
+                      {report.imageUrls && report.imageUrls.length > 0
+                        ? `Found ${report.imageUrls.length} listing photo(s) from this URL — scan directly or drop WhatsApp/portal photos.`
+                        : "Drop broker photos from WhatsApp/portals to detect recycled duplicates, screenshot crops, or wide-angle stretch."}
                     </p>
                   </div>
-                  <label className="cursor-pointer px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-900 inline-flex items-center gap-1.5">
-                    {photoBusy ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Upload className="w-3.5 h-3.5" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    {report.imageUrls && report.imageUrls.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={photoBusy}
+                        onClick={() => handleAuditListingPhotos(report.imageUrls!)}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-xs font-medium text-white inline-flex items-center gap-1.5"
+                      >
+                        {photoBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
+                        <span>Scan URL Photos ({report.imageUrls.length})</span>
+                      </button>
                     )}
-                    <span>Analyze Photos</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      className="hidden"
-                      onChange={(e) => handlePhotos(e.target.files)}
-                    />
-                  </label>
+                    <label className="cursor-pointer px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-900 inline-flex items-center gap-1.5">
+                      {photoBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      <span>Upload Photos</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => handlePhotos(e.target.files)}
+                      />
+                    </label>
+                  </div>
                 </div>
 
                 {photos.length > 0 && (
@@ -1128,8 +1178,21 @@ export default function SingleAuditView({
                       onClick={() => onNavigateTab("vault")}
                       className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium shrink-0"
                     >
-                      Log First Report
+                      Lived Here? Log Inspection (30s)
                     </button>
+                  </div>
+                  <div className="p-3.5 rounded-lg border border-slate-200 bg-white space-y-1.5">
+                    <div className="font-mono-num text-[10px] font-semibold text-slate-500 uppercase">
+                      PRE-VISIT &ldquo;ASK THE OWNER&rdquo; CHECKLIST
+                    </div>
+                    <ul className="text-xs text-slate-700 list-disc pl-4 space-y-1">
+                      <li>Check wardrobe backs, bathroom false ceilings &amp; balcony walls for monsoon seepage/mold.</li>
+                      <li>Ask for municipal vs. summer water-tanker billing frequency &amp; DG backup tariff.</li>
+                      <li>Confirm exact painting/cleaning deduction cap in writing before paying token advance.</li>
+                      {report.telemetry.floodRisk !== "Low" && (
+                        <li>Inspect basement/ground-floor storm drainage and plinth height ({report.telemetry.floodRisk} terrain flood signal).</li>
+                      )}
+                    </ul>
                   </div>
                   {report.localityAdvisory && (
                     <div className="p-3 rounded-lg border border-sky-200 bg-sky-50/70 text-xs text-sky-900">
@@ -1142,10 +1205,10 @@ export default function SingleAuditView({
                 </div>
               )}
 
-              {/* Official State RERA Verification Links */}
+              {/* Official State RERA Registry Links */}
               <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                 <span className="font-mono-num text-[10px] text-slate-500 uppercase">
-                  OFFICIAL RERA VERIFICATION ({report.city}):
+                  OFFICIAL RERA REGISTRY LINKS ({report.city}):
                 </span>
                 <div className="flex flex-wrap gap-2">
                   {(CITY_RERA_PORTALS[report.city] || []).map((rera) => (
@@ -1179,7 +1242,7 @@ export default function SingleAuditView({
               </h2>
               <p className="font-mono-num text-[10px] text-slate-500 uppercase">
                 {report
-                  ? "PROPERTY · WORKPLACE ROUTE · OVERPASS TRANSIT"
+                  ? "PROPERTY · WORKPLACE ROUTE · ARCGIS / OSM TRANSIT"
                   : `${city.toUpperCase()} · LIVE CITY MAP`}
               </p>
             </div>
@@ -1357,13 +1420,16 @@ export default function SingleAuditView({
                   </span>
                 )}
               </div>
-              <div className="py-2.5 flex items-center justify-between">
-                <span className="text-slate-600">
+              <div className="py-2.5 flex items-center justify-between gap-2">
+                <span
+                  className="text-slate-600 cursor-help"
+                  title="Non-cash capital cost: locked security deposit earning 7% p.a. opportunity cost rather than staying invested."
+                >
                   {report.monthlyCost.depositStatus === "NOT_PROVIDED"
                     ? "Deposit Opportunity Cost"
-                    : `Deposit Opportunity Cost (₹${(
+                    : `Deposit Capital Cost (₹${(
                         report.monthlyCost.depositAmount / 100000
-                      ).toFixed(1)}L @ 7%)`}
+                      ).toFixed(1)}L @ 7% non-cash)`}
                 </span>
                 {report.monthlyCost.depositStatus === "NOT_PROVIDED" ? (
                   <span className="font-mono-num text-xs text-slate-500">Deposit not stated</span>
@@ -1418,7 +1484,7 @@ export default function SingleAuditView({
               >
                 <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
                 <span>
-                  Compare 5+ Flats{shortlistCount > 0 ? ` (${shortlistCount})` : ""}
+                  Compare Flats (2–12){shortlistCount > 0 ? ` (${shortlistCount})` : ""}
                 </span>
               </button>
               <button

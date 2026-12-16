@@ -112,6 +112,26 @@ function assert(cond, msg) {
   assert(t6.report.telemetry.nearbyHospitalCount >= 3, `T6 expected hospitals >= 3 got ${t6.report.telemetry.nearbyHospitalCount}`);
   console.log("PASS T6 (Housing Gachibowli & Multi-Hospital Radius):", t6.report.locality, "hosp=", t6.report.telemetry.nearbyHospitalCount);
 
+  // 7. Label-before-number price parsing & unresolved gibberish guard & zero fake seeded vault reviews
+  const t7a = await audit({
+    listingInput: "rent 32000 deposit 200000 maintenance 3500 Koramangala",
+    workplace: "",
+    city: "Bengaluru",
+  });
+  assert(t7a.report.monthlyCost.advertisedRent === 32000, `T7a expected rent 32000 got ${t7a.report.monthlyCost.advertisedRent}`);
+  assert(t7a.report.monthlyCost.depositAmount === 200000, `T7a expected dep 200000 got ${t7a.report.monthlyCost.depositAmount}`);
+  assert(t7a.report.monthlyCost.hiddenMaintenance === 3500, `T7a expected maint 3500 got ${t7a.report.monthlyCost.hiddenMaintenance}`);
+
+  const t7b = await audit({ listingInput: "asdfqwer zzzz", workplace: "", city: "Bengaluru" });
+  assert(t7b.report.riskTier === "INSUFFICIENT DATA", `T7b expected INSUFFICIENT DATA got ${t7b.report.riskTier}`);
+  assert(t7b.report.truthScore === 0, `T7b expected score 0 got ${t7b.report.truthScore}`);
+
+  const vaultRes = await fetch(`${BASE_URL}/api/vault`);
+  const vaultJson = await vaultRes.json();
+  const hasSeeded = (vaultJson.societies || []).some((s) => s.dataOrigin === "Seeded Community Baseline");
+  assert(!hasSeeded, "Vault still returns Seeded Community Baseline records");
+  console.log("PASS T7 (Price Order, Unverified Location Guard & Zero Fake Vault Seeds)");
+
   console.log("\nALL REGRESSION CHECKS PASSED!");
 })().catch((err) => {
   console.error(err);

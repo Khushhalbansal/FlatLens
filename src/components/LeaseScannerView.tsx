@@ -13,6 +13,7 @@ const SAMPLE_PREDATORY_LEASE = `1. Tenant shall pay ₹40,000 monthly rent and �
 
 export default function LeaseScannerView() {
   const [text, setText] = useState(SAMPLE_PREDATORY_LEASE);
+  const [rentInput, setRentInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<LeaseAnalysisResult | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -23,10 +24,14 @@ export default function LeaseScannerView() {
     setLoading(true);
     setError(null);
     try {
+      const monthlyRent = rentInput ? Number(rentInput) : undefined;
       const res = await fetch("/api/lease-scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({
+          text,
+          monthlyRent: monthlyRent && Number.isFinite(monthlyRent) && monthlyRent >= 3000 ? monthlyRent : undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -79,6 +84,19 @@ export default function LeaseScannerView() {
         </div>
 
         <form onSubmit={handleScan} className="space-y-3">
+          <div>
+            <label className="block font-mono-num text-[10px] text-slate-500 uppercase mb-1">
+              Optional Monthly Rent (₹) — scales deposit &amp; painting exposure
+            </label>
+            <input
+              type="number"
+              min={3000}
+              value={rentInput}
+              onChange={(e) => setRentInput(e.target.value)}
+              placeholder="Auto-detected from draft text, or enter ₹ e.g. 32000"
+              className="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-mono-num text-slate-900"
+            />
+          </div>
           <textarea
             rows={12}
             value={text}

@@ -1,9 +1,16 @@
+import { randomUUID } from "node:crypto";
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
+import { detectImageMagicBytes, stripImageMetadata } from "@/lib/image-metadata";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { createSupabaseAuthClient } from "@/lib/supabase";
 
-const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_BYTES = 3 * 1024 * 1024;
+const MIME_BY_FORMAT = {
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+} as const;
 
 export async function POST(req: Request) {
   const { isAuthenticated, userId, getToken } = await auth();
@@ -14,45 +21,55 @@ export async function POST(req: Request) {
     );
   }
 
+  const rl = checkRateLimit(`upload:${userId}`, 15, 5 * 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many photo uploads. Please wait a few minutes." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+    );
+  }
+
   try {
     const formData = await req.formData();
     const file = formData.get("file");
     if (!(file instanceof File)) {
       return NextResponse.json({ error: "No image file provided." }, { status: 400 });
     }
-    if (!ALLOWED_TYPES.has(file.type)) {
+    if (file.size === 0 || file.size > MAX_BYTES) {
       return NextResponse.json(
-        { error: "Only JPEG, PNG, or WebP images are supported." },
+        { error: "Image must be between 1 byte and 3 MB." },
         { status: 400 }
       );
     }
-    if (file.size > MAX_BYTES) {
+
+    const rawBytes = new Uint8Array(await file.arrayBuffer());
+    const detectedFormat = detectImageMagicBytes(rawBytes);
+    if (!detectedFormat) {
       return NextResponse.json(
-        { error: "Image must be 3 MB or smaller." },
+        { error: "Invalid image content. Only real JPEG, PNG, or WebP files are accepted." },
         { status: 400 }
       );
     }
+
+    // Strip EXIF, GPS location, and camera metadata before publishing
+    const cleanBytes = stripImageMetadata(rawBytes, detectedFormat);
 
     const token = await getToken();
     const supabase = createSupabaseAuthClient(token);
     if (!supabase) {
       return NextResponse.json(
-        { error: "Supabase Storage is not configured." },
-        { status: 500 }
+        { error: "Supabase Storage session is not configured." },
+        { status: 503 }
       );
     }
 
-    const ext =
-      file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
-    const objectPath = `${userId.slice(-10)}/${Date.now()}-${Math.random()
-      .toString(36)
-      .slice(2, 7)}.${ext}`;
+    const ext = detectedFormat === "jpeg" ? "jpg" : detectedFormat;
+    const objectPath = `evidence/${randomUUID()}.${ext}`;
 
-    const bytes = new Uint8Array(await file.arrayBuffer());
     const { error } = await supabase.storage
       .from("vault-evidence")
-      .upload(objectPath, bytes, {
-        contentType: file.type,
+      .upload(objectPath, cleanBytes, {
+        contentType: MIME_BY_FORMAT[detectedFormat],
         upsert: false,
       });
 
@@ -67,7 +84,7 @@ export async function POST(req: Request) {
       .from("vault-evidence")
       .getPublicUrl(objectPath);
 
-    return NextResponse.json({ url: pub.publicUrl });
+    return NextResponse.json({ url: pub.publicUrl, metadataStripped: true });
   } catch (err) {
     console.error("Evidence upload error:", err);
     return NextResponse.json(

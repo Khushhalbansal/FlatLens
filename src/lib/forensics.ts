@@ -14,7 +14,8 @@ export function analyzeBrokerClickbaitAndCosts(
   parsed: ParsedListing,
   commute: CommuteReality,
   telemetry: TelemetrySnapshot,
-  societyHistory: SocietyHazardRecord | null
+  societyHistory: SocietyHazardRecord | null,
+  locationResolved = true
 ): {
   flags: ForensicFlag[];
   monthlyCost: TrueMonthlyCost;
@@ -52,7 +53,11 @@ export function analyzeBrokerClickbaitAndCosts(
   }
 
   // 2. Scam & Broker Clickbait Patterns
-  if (/\b(token\s*(?:advance|money)|visit\s*(?:fee|charge)|gate\s*pass\s*(?:fee|charge)|army\s*officer|transferring\s*urgently)\b/i.test(text)) {
+  if (
+    /\b(?:token\s*(?:advance|money)|visit\s*(?:fee|charge)|gate\s*pass\s*(?:fee|charge)|army\s*officer|defence\s*(?:officer|personnel|card)|cisf|bsf|air\s*force|navy\s*officer|transferring\s*urgently|qr\s*code\s*(?:scan|payment)|pay\s*(?:via\s*)?(?:gpay|phonepe|paytm)\s*first)\b/i.test(
+      text
+    )
+  ) {
     flags.push({
       id: "advance-scam-bait",
       category: "BROKER_CLICKBAIT",
@@ -99,6 +104,16 @@ export function analyzeBrokerClickbaitAndCosts(
       detail: `₹${parsed.maintenance.toLocaleString("en-IN")}/mo maintenance adds ${Math.round(
         (parsed.maintenance / parsed.advertisedRent) * 100
       )}% on top of base rent.`,
+    });
+  }
+
+  if (parsed.rentProvided && !parsed.brokerageProvided && parsed.portalSource !== "NoBroker" && parsed.originalUrl) {
+    flags.push({
+      id: "brokerage-unstated",
+      category: "PRICE_BAIT",
+      severity: "low",
+      title: "Brokerage Not Disclosed in Listing",
+      detail: `Non-NoBroker listings often carry 15–30 days brokerage (up to ~₹${parsed.advertisedRent.toLocaleString("en-IN")}); confirm whether owner-direct.`,
     });
   }
 
@@ -235,6 +250,16 @@ export function analyzeBrokerClickbaitAndCosts(
       ? Math.round(((totalTrueMonthly - parsed.advertisedRent) / parsed.advertisedRent) * 1000) / 10
       : 0;
 
+  if (!locationResolved) {
+    flags.unshift({
+      id: "unverified-location",
+      category: "ENV_HAZARD",
+      severity: "medium",
+      title: "Location Could Not Be Verified on Map",
+      detail: `Could not match "${parsed.localityQuery}" to an Indian street, landmark, or suburb. Air quality, flood elevation, and nearby places are withheld until you enter a valid society/area or click "Adjust Pin".`,
+    });
+  }
+
   // 6. Scoring Engine (weighted ONLY across verified dimensions so unknowns never fake a score)
   let commuteHonesty: number | null = null;
   if (commute.hasWorkplace || commute.claimedMinutes) {
@@ -289,22 +314,41 @@ export function analyzeBrokerClickbaitAndCosts(
   if (societyHealth !== null) activeDims.push(societyHealth);
   else unratedDimensions.push("Building History (0 verified reports)");
 
-  let truthScore = Math.round(activeDims.reduce((s, v) => s + v, 0) / activeDims.length);
+  let truthScore = locationResolved
+    ? Math.round(activeDims.reduce((s, v) => s + v, 0) / activeDims.length)
+    : 0;
 
   if (flags.some((f) => f.id === "advance-scam-bait")) {
     truthScore = Math.min(truthScore, 42);
   }
 
   const riskTier: RiskTier =
-    truthScore >= 76 ? "LOW RISK" : truthScore >= 55 ? "MODERATE RISK" : "HIGH RISK";
+    !locationResolved
+      ? "INSUFFICIENT DATA"
+      : truthScore >= 76
+      ? "LOW RISK"
+      : truthScore >= 55
+      ? "MODERATE RISK"
+      : "HIGH RISK";
 
-  const scoreCompleteness = {
-    verifiedDimensions: activeDims.length,
-    totalDimensions: 4,
-    unratedDimensions,
-  };
+  const scoreCompleteness = locationResolved
+    ? {
+        verifiedDimensions: activeDims.length,
+        totalDimensions: 4,
+        unratedDimensions,
+      }
+    : {
+        verifiedDimensions: 0,
+        totalDimensions: 4,
+        unratedDimensions: [
+          "Location unresolved",
+          ...unratedDimensions,
+        ],
+      };
 
-  const verdictSummary = !parsed.rentProvided
+  const verdictSummary = !locationResolved
+    ? `Location "${parsed.localityQuery}" could not be verified on Indian maps. Enter a specific locality/road, paste a listing URL, or use "Adjust Pin".`
+    : !parsed.rentProvided
     ? `Neighborhood & hazard audit ready (${activeDims.length}/4 dimensions verified). Enter asking rent & workplace for a complete cost breakdown.`
     : riskTier === "LOW RISK"
     ? `Solid fundamentals across ${activeDims.length}/4 verified signals — confirmed monthly outlay ₹${totalTrueMonthly.toLocaleString("en-IN")}/mo${hiddenInflationPct > 0 ? ` (+${hiddenInflationPct}% vs base rent)` : ""}.`

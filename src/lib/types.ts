@@ -12,7 +12,7 @@ export type PortalSource =
   | "Housing.com"
   | "Direct / WhatsApp";
 
-export type RiskTier = "LOW RISK" | "MODERATE RISK" | "HIGH RISK";
+export type RiskTier = "LOW RISK" | "MODERATE RISK" | "HIGH RISK" | "INSUFFICIENT DATA";
 
 export type CostLineStatus =
   | "VERIFIED_LISTING"
@@ -24,7 +24,8 @@ export type LocationConfidence =
   | "EXACT_BUILDING_GPS"
   | "STREET_LANDMARK_MATCH"
   | "WEB_SEARCH_REFINED"
-  | "SUBURB_CENTROID_APPROX";
+  | "SUBURB_CENTROID_APPROX"
+  | "UNVERIFIED_LOCATION";
 
 export interface GeoPoint {
   lat: number;
@@ -51,6 +52,7 @@ export interface NearbyPOI {
   lat: number;
   lng: number;
   googleMapsUrl?: string;
+  source?: "live" | "regional_anchor";
 }
 
 export interface CommuteReality {
@@ -127,6 +129,11 @@ export interface SocietyHazardRecord {
     tankerMonths: number;
     comment: string;
     evidenceUrls?: string[];
+    recordType?: string;
+    deductionReason?: string;
+    verificationTier?: string;
+    electricalIssue?: boolean;
+    plumbingIssue?: boolean;
   }>;
 }
 
@@ -176,8 +183,10 @@ export interface AuditReport {
   propertyTitle: string;
   locality: string;
   locationConfidence: LocationConfidence;
+  locationResolved?: boolean;
   bhkLabel: string;
   areaSqFt: number | null;
+  imageUrls?: string[];
   propertyPoint: GeoPoint;
   workplacePoint: GeoPoint | null;
   truthScore: number;

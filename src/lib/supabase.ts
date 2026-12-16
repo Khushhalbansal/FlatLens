@@ -20,21 +20,12 @@ export function createSupabaseAuthClient(
   clerkToken?: string | null
 ): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const pubKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
-  if (!url) return null;
-
-  if (serviceKey) {
-    return createClient(url, serviceKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-  }
-
-  if (!pubKey) return null;
+  if (!url || !pubKey || !clerkToken) return null;
 
   return createClient(url, pubKey, {
     auth: { persistSession: false, autoRefreshToken: false },
-    accessToken: async () => clerkToken ?? null,
+    accessToken: async () => clerkToken,
   });
 }

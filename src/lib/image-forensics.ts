@@ -101,11 +101,11 @@ export async function analyzeListingPhoto(
     });
   }
 
-  if (/whatsapp|screenshot|img[-_]\d{4}/i.test(file.name)) {
+  if (/whatsapp|screenshot|img[-_ ]wa\d+/i.test(file.name)) {
     flags.push({
       severity: "medium",
       label: "Generic Forwarded Filename",
-      detail: `Filename "${file.name}" suggests a forwarded or screenshot asset—request a live video walkthrough with today's date.`,
+      detail: `Filename "${file.name}" suggests a WhatsApp forward or screenshot—request a live walkthrough with today's date.`,
     });
   }
 

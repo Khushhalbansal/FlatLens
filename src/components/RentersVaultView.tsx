@@ -15,9 +15,10 @@ import type { CityName, SocietyHazardRecord } from "@/lib/types";
 
 interface RentersVaultViewProps {
   city: CityName;
+  prefill?: { societyName: string; locality: string; city: CityName } | null;
 }
 
-export default function RentersVaultView({ city }: RentersVaultViewProps) {
+export default function RentersVaultView({ city, prefill }: RentersVaultViewProps) {
   const { isSignedIn } = useAuth();
   const [filterCity, setFilterCity] = useState<string>("All");
   const [query, setQuery] = useState("");
@@ -25,13 +26,20 @@ export default function RentersVaultView({ city }: RentersVaultViewProps) {
   const [loading, setLoading] = useState(true);
 
   // Submission state
-  const [societyName, setSocietyName] = useState("");
-  const [locality, setLocality] = useState("");
-  const [formCity, setFormCity] = useState<CityName>(city);
+  const [societyName, setSocietyName] = useState(prefill?.societyName || "");
+  const [locality, setLocality] = useState(prefill?.locality || "");
+  const [formCity, setFormCity] = useState<CityName>(prefill?.city || city);
+  const [recordType, setRecordType] = useState<
+    "ex_tenant_review" | "move_in_inspection" | "move_out_inspection"
+  >("move_in_inspection");
   const [moldIssue, setMoldIssue] = useState(false);
   const [pestIssue, setPestIssue] = useState(false);
-  const [tankerMonths, setTankerMonths] = useState(2);
-  const [depositReturnedPct, setDepositReturnedPct] = useState(85);
+  const [electricalIssue, setElectricalIssue] = useState(false);
+  const [plumbingIssue, setPlumbingIssue] = useState(false);
+  const [tankerMonths, setTankerMonths] = useState(0);
+  const [depositReturnedPct, setDepositReturnedPct] = useState(100);
+  const [deductionReason, setDeductionReason] = useState("No Deduction");
+  const [proofAttested, setProofAttested] = useState(false);
   const [noiseLevel, setNoiseLevel] =
     useState<SocietyHazardRecord["noiseLevel"]>("Moderate");
   const [comment, setComment] = useState("");
@@ -103,10 +111,15 @@ export default function RentersVaultView({ city }: RentersVaultViewProps) {
           societyName,
           locality,
           city: formCity,
+          recordType,
           moldIssue,
           pestIssue,
+          electricalIssue,
+          plumbingIssue,
           tankerMonths,
           depositReturnedPct,
+          deductionReason,
+          proofAttested,
           noiseLevel,
           comment,
           evidenceUrls,
@@ -267,6 +280,24 @@ export default function RentersVaultView({ city }: RentersVaultViewProps) {
 
                 {s.recentNotes[0] && (
                   <div className="border-t border-slate-100 pt-2.5 space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 font-mono-num text-[10px] text-slate-700">
+                        {s.recentNotes[0].recordType === "move_in_inspection"
+                          ? "MOVE-IN LOG"
+                          : s.recentNotes[0].recordType === "move_out_inspection"
+                          ? "MOVE-OUT LOG"
+                          : "EX-TENANT"}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 font-mono-num text-[10px] text-emerald-800">
+                        {s.recentNotes[0].verificationTier || "Account Verified"}
+                      </span>
+                      {s.recentNotes[0].deductionReason &&
+                        s.recentNotes[0].deductionReason !== "Unspecified" && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 font-mono-num text-[10px] text-amber-800">
+                            Deduction: {s.recentNotes[0].deductionReason}
+                          </span>
+                        )}
+                    </div>
                     <div className="flex items-start justify-between gap-2">
                       <p className="text-xs text-slate-700">
                         “{s.recentNotes[0].comment}” —{" "}
@@ -391,7 +422,48 @@ export default function RentersVaultView({ city }: RentersVaultViewProps) {
               </div>
             </div>
 
-            <div className="flex items-center gap-4 text-xs pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block font-mono-num text-[10px] text-slate-500 uppercase mb-1">
+                  Log Type
+                </label>
+                <select
+                  value={recordType}
+                  onChange={(e) =>
+                    setRecordType(
+                      e.target.value as
+                        | "ex_tenant_review"
+                        | "move_in_inspection"
+                        | "move_out_inspection"
+                    )
+                  }
+                  className="w-full px-3 py-1.5 border border-slate-200 rounded text-sm bg-white"
+                >
+                  <option value="move_in_inspection">Move-In Inspection Log</option>
+                  <option value="move_out_inspection">Move-Out Exit Log</option>
+                  <option value="ex_tenant_review">Ex-Tenant Review</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-mono-num text-[10px] text-slate-500 uppercase mb-1">
+                  Deposit Deduction Reason
+                </label>
+                <select
+                  value={deductionReason}
+                  onChange={(e) => setDeductionReason(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-slate-200 rounded text-sm bg-white"
+                >
+                  <option value="No Deduction">No Deduction</option>
+                  <option value="Painting">Painting</option>
+                  <option value="Deep Cleaning">Deep Cleaning</option>
+                  <option value="Damages">Repair / Damages</option>
+                  <option value="Unfair Withholding">Unfair Withholding</option>
+                  <option value="Still Active Stay">Still Active Stay</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs pt-1">
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -406,7 +478,23 @@ export default function RentersVaultView({ city }: RentersVaultViewProps) {
                   checked={pestIssue}
                   onChange={(e) => setPestIssue(e.target.checked)}
                 />
-                <span>Cockroaches / Termites</span>
+                <span>Pests / Termites</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={plumbingIssue}
+                  onChange={(e) => setPlumbingIssue(e.target.checked)}
+                />
+                <span>Plumbing / Leakage</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={electricalIssue}
+                  onChange={(e) => setElectricalIssue(e.target.checked)}
+                />
+                <span>Electrical / Earthing</span>
               </label>
             </div>
 
@@ -476,7 +564,7 @@ export default function RentersVaultView({ city }: RentersVaultViewProps) {
             <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border border-dashed border-slate-300 bg-slate-50">
               <div className="text-[11px] text-slate-600 flex items-center gap-1.5">
                 <Camera className="w-3.5 h-3.5 text-slate-500" />
-                <span>Attach Mold/Seepage Photo (Optional, &lt;3MB)</span>
+                <span>Attach Timestamped Photo (EXIF/GPS auto-stripped)</span>
               </div>
               <label className="cursor-pointer px-2.5 py-1 rounded bg-white border border-slate-200 hover:bg-slate-100 text-[11px] font-medium text-slate-800">
                 {uploadingPhoto ? "Uploading…" : "Upload"}
@@ -488,6 +576,18 @@ export default function RentersVaultView({ city }: RentersVaultViewProps) {
                 />
               </label>
             </div>
+
+            <label className="flex items-start gap-2 text-[11px] text-slate-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={proofAttested}
+                onChange={(e) => setProofAttested(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                I lived in or physically inspected this building and can back this log with dated room photos or rent receipts.
+              </span>
+            </label>
 
             {evidenceUrls.length > 0 && (
               <div className="flex gap-2">
