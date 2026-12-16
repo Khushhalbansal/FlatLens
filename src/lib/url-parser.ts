@@ -153,7 +153,7 @@ function extractMoneySignals(text: string): {
   }
 
   let areaSqFt: number | undefined;
-  const sqftMatch = text.match(/\b(\d{3,4})\s*(?:sq\.?\s*ft\.?|sqft|ftk|sft)\b/i);
+  const sqftMatch = text.match(/\b(\d{3,4})[\s-]+(?:sq[\s.-]*ft\.?|sqft|ftk|sft)\b/i);
   if (sqftMatch) {
     const val = Number.parseInt(sqftMatch[1], 10);
     if (val >= 150 && val <= 15000) areaSqFt = val;
