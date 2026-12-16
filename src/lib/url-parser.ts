@@ -255,6 +255,79 @@ interface SafeListingMeta {
   structuredDeposit?: number;
   structuredMaint?: number;
   structuredMaintFlag?: boolean;
+  structuredSqFt?: number;
+  structuredBrokerageMonths?: number;
+}
+
+const WAF_BLOCK_TITLE_RE =
+  /security\s*alert|security\s*checkup|just a moment|access denied|attention required|verify you are human|please complete the captcha|403|404/i;
+
+function extractStructuredFromMarkdown(md: string): {
+  structuredLocation?: string;
+  structuredRent?: number;
+  structuredDeposit?: number;
+  structuredMaint?: number;
+  structuredSqFt?: number;
+  structuredBrokerageMonths?: number;
+} {
+  // 1. MagicBricks labels
+  const addrMatch = md.match(/(?:^|\n|\|)\s*(?:-\s*)?Address\s*[\n|:]+\s*([^\n|]{4,160})/i);
+  const landmarkMatch = md.match(/(?:^|\n|\|)\s*(?:-\s*)?Landmarks?\s*[\n|:]+\s*([^\n|]{4,160})/i);
+
+  // 2. Housing.com heading: "# 2 BHK Flat for Rent ... 1230 sq.ft Hill Ridge Springs, Gachibowli, West Hyderabad, Hyderabad | verified | 43,000"
+  const housingHeadMatch = md.match(
+    /#\s*[1-5]\s*BHK[^\n]*?sq\.?\s*ft\.?\s+([^\n|]{5,140})/i
+  );
+
+  const addrClean = addrMatch?.[1]
+    ? cleanAddressNoise(addrMatch[1])
+    : housingHeadMatch?.[1]
+    ? cleanAddressNoise(housingHeadMatch[1])
+    : "";
+  const landmarkClean = landmarkMatch?.[1]
+    ? landmarkMatch[1]
+        .replace(/\b[1-5]\s*bhk\b|\bfurnished\b|\bflat\b|\bon\s*rent\b|\bapartment\b/gi, "")
+        .replace(/\s+/g, " ")
+        .trim()
+    : "";
+
+  const rentM =
+    md.match(/(?:^|\n|\|)\s*Rent\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i) ||
+    md.match(/\|\s*verified\s*\|\s*(?:₹|rs\.?)?\s*([\d,]{4,9})/i) ||
+    md.match(/total monthly rent is Rs\.?\s*([\d,]{4,9})/i);
+
+  const depM =
+    md.match(/(?:Security\s*Deposit|Deposit)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i) ||
+    md.match(/security deposit payable is Rs\.?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i);
+
+  const maintM =
+    md.match(/(?:Monthly\s*Maintenance|Maintenance)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i) ||
+    md.match(/\|\s*Maintenance\s*\|\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i);
+
+  const sqftM =
+    md.match(/Built\s*up\s*area\s*[\n|:]+\s*(\d{3,4})\s*sq/i) ||
+    md.match(/\b(\d{3,4})\s*sq\.?\s*ft/i);
+
+  const brokPipeM = md.match(/\|\s*Brokerage\s*\|\s*(?:₹|rs\.?)?\s*([\d,]{3,9})/i);
+  const parsedRent = rentM ? parseIndianMoney(rentM[1], rentM[2]) : undefined;
+  let structuredBrokerageMonths: number | undefined;
+  if (brokPipeM && parsedRent && parsedRent > 0) {
+    const brokAmt = parseIndianMoney(brokPipeM[1]);
+    if (brokAmt !== undefined) {
+      structuredBrokerageMonths = Math.round((brokAmt / parsedRent) * 10) / 10;
+    }
+  }
+
+  const structuredLocation = addrClean || (landmarkClean ? landmarkClean : undefined);
+
+  return {
+    structuredLocation: structuredLocation || undefined,
+    structuredRent: parsedRent,
+    structuredDeposit: depM ? parseIndianMoney(depM[1], depM[2]) : undefined,
+    structuredMaint: maintM ? parseIndianMoney(maintM[1], maintM[2]) : undefined,
+    structuredSqFt: sqftM ? Number.parseInt(sqftM[1], 10) : undefined,
+    structuredBrokerageMonths,
+  };
 }
 
 function cleanAddressNoise(rawAddr: string): string {
@@ -265,39 +338,7 @@ function cleanAddressNoise(rawAddr: string): string {
     .trim();
 }
 
-function extractStructuredFromMarkdown(md: string): {
-  structuredLocation?: string;
-  structuredRent?: number;
-  structuredDeposit?: number;
-  structuredMaint?: number;
-} {
-  const addrMatch = md.match(/(?:^|\n|\|)\s*(?:-\s*)?Address\s*[\n|:]+\s*([^\n|]{4,160})/i);
-  const landmarkMatch = md.match(/(?:^|\n|\|)\s*(?:-\s*)?Landmarks?\s*[\n|:]+\s*([^\n|]{4,160})/i);
-
-  const addrClean = addrMatch?.[1] ? cleanAddressNoise(addrMatch[1]) : "";
-  const landmarkClean = landmarkMatch?.[1]
-    ? landmarkMatch[1]
-        .replace(/\b[1-5]\s*bhk\b|\bfurnished\b|\bflat\b|\bon\s*rent\b|\bapartment\b/gi, "")
-        .replace(/\s+/g, " ")
-        .trim()
-    : "";
-
-  const rentM = md.match(/(?:^|\n|\|)\s*Rent\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i);
-  const depM = md.match(/(?:Security\s*Deposit|Deposit)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i);
-  const maintM = md.match(/(?:Monthly\s*Maintenance|Maintenance)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i);
-
-  const structuredLocation =
-    addrClean || (landmarkClean ? landmarkClean : undefined);
-
-  return {
-    structuredLocation: structuredLocation || undefined,
-    structuredRent: rentM ? parseIndianMoney(rentM[1], rentM[2]) : undefined,
-    structuredDeposit: depM ? parseIndianMoney(depM[1], depM[2]) : undefined,
-    structuredMaint: maintM ? parseIndianMoney(maintM[1], maintM[2]) : undefined,
-  };
-}
-
-function extractEmbeddedPortalMeta(html: string, hostname: string): SafeListingMeta {
+function extractEmbeddedPortalMeta(html: string, hostname: string, rawPath = ""): SafeListingMeta {
   const titleMatch =
     html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
     html.match(/<title[^>]*>([^<]+)<\/title>/i);
@@ -370,11 +411,12 @@ function extractEmbeddedPortalMeta(html: string, hostname: string): SafeListingM
   const structuredLocation =
     mbAddr || [society, street, locality].filter(Boolean).join(", ") || undefined;
 
-  // MagicBricks' head schema GeoCoordinates frequently drops an approximate coast/ward centroid;
-  // prefer geocoding its exact Address box when it specifies a road/street/tower.
+  // MagicBricks head GeoCoordinates can point to a coarse centroid; 99acres JSON-LD can drop Bangalore East Kammanahalli
   const suppressRoughGeo =
-    hostname.includes("magicbricks") &&
-    Boolean(structuredLocation && /\b(road|feet|ft|marg|street|tower|sector|phase)\b/i.test(structuredLocation));
+    (hostname.includes("magicbricks") &&
+      Boolean(structuredLocation && /\b(road|feet|ft|marg|street|tower|sector|phase)\b/i.test(structuredLocation))) ||
+    (hostname.includes("99acres") &&
+      /\b(whitefield|indiranagar|koramangala|hinjewadi|gachibowli|baner|wakad|powai|thane|bhayandar)\b/i.test(rawPath));
 
   return {
     ogTitle: titleMatch?.[1]?.trim(),
@@ -385,6 +427,11 @@ function extractEmbeddedPortalMeta(html: string, hostname: string): SafeListingM
     structuredDeposit: grabJsonNum("deposit") ?? grabJsonNum("securityDeposit") ?? grabJsonNum("DEPOSIT"),
     structuredMaint: grabJsonNum("maintenanceAmount") ?? grabJsonNum("maintenanceCharges"),
     structuredMaintFlag,
+    structuredSqFt:
+      grabJsonNum("propertySize") ??
+      grabJsonNum("BUILTUP_AREA") ??
+      grabJsonNum("SUPER_AREA") ??
+      grabJsonNum("builtUpArea"),
   };
 }
 
@@ -413,13 +460,16 @@ async function fetchSafeListingOgMeta(urlObj: URL): Promise<SafeListingMeta> {
     clearTimeout(timer);
     if (res.ok) {
       const html = (await res.text()).slice(0, 1_100_000);
-      const parsedMeta = extractEmbeddedPortalMeta(html, hostLower);
-      if (parsedMeta.exactCoords || parsedMeta.structuredLocation || parsedMeta.ogTitle) {
+      const parsedMeta = extractEmbeddedPortalMeta(html, hostLower, urlObj.pathname);
+      const isBlockedHtml =
+        (parsedMeta.ogTitle && WAF_BLOCK_TITLE_RE.test(parsedMeta.ogTitle)) ||
+        /complete the captcha|security checkup/i.test(html.slice(0, 8000));
+      if (!isBlockedHtml && (parsedMeta.exactCoords || parsedMeta.structuredLocation || parsedMeta.ogTitle)) {
         return parsedMeta;
       }
     }
   } catch {
-    // Fall back to Firecrawl v2 below when portals block direct datacenter fetches (e.g. MagicBricks/99acres)
+    // Fall back to Firecrawl v2 below when portals block direct datacenter fetches (e.g. MagicBricks/Housing/99acres)
   }
 
   // 2. Firecrawl v2 fallback for WAF/Cloudflare/JS-gated portals
@@ -447,18 +497,58 @@ async function fetchSafeListingOgMeta(urlObj: URL): Promise<SafeListingMeta> {
           data?: { metadata?: { title?: string; description?: string }; markdown?: string };
         };
         const fullMd = fcData.data?.markdown || "";
-        const mdParsed = extractStructuredFromMarkdown(fullMd);
-        const mdExcerpt = fullMd.slice(0, 3200);
-        if (mdExcerpt || fcData.data?.metadata?.title) {
+        const fcTitle = fcData.data?.metadata?.title?.trim();
+        const isCaptchaMd =
+          /complete the captcha|security checkup|verify you are human/i.test(fullMd) ||
+          (fcTitle && WAF_BLOCK_TITLE_RE.test(fcTitle));
+        if (!isCaptchaMd) {
+          const mdParsed = extractStructuredFromMarkdown(fullMd);
+          const mdExcerpt = fullMd.slice(0, 3200);
+          if (mdExcerpt || fcTitle) {
+            return {
+              ogTitle: fcTitle,
+              ogDescription: [fcData.data?.metadata?.description, mdExcerpt].filter(Boolean).join(" ").trim(),
+              ...mdParsed,
+            };
+          }
+        }
+      }
+    } catch {
+      // Fall through to search rescue below
+    }
+
+    // 3. Firecrawl v2/search rescue when portal CAPTCHA blocks scraping (e.g. 99acres spid lookup)
+    try {
+      const idMatch = urlObj.href.match(/(?:spid-|id=)([A-Za-z0-9]+)/i);
+      const searchQ = idMatch?.[1]
+        ? `site:${hostLower} ${idMatch[1]}`
+        : `site:${hostLower} ${urlObj.pathname.split("/").filter(Boolean).slice(-1)[0]?.replace(/-/g, " ") || ""}`;
+      const sRes = await fetch("https://api.firecrawl.dev/v2/search", {
+        method: "POST",
+        signal: AbortSignal.timeout(4500),
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${firecrawlKey}`,
+        },
+        body: JSON.stringify({ query: searchQ, limit: 2 }),
+      });
+      if (sRes.ok) {
+        const sJson = (await sRes.json()) as {
+          data?: { web?: Array<{ title?: string; description?: string }> };
+        };
+        const hit = sJson.data?.web?.[0];
+        if (hit) {
+          const snippet = `${hit.title || ""} ${hit.description || ""}`.trim();
+          const mdParsed = extractStructuredFromMarkdown(snippet);
           return {
-            ogTitle: fcData.data?.metadata?.title?.trim(),
-            ogDescription: [fcData.data?.metadata?.description, mdExcerpt].filter(Boolean).join(" ").trim(),
+            ogTitle: hit.title?.trim(),
+            ogDescription: hit.description?.trim(),
             ...mdParsed,
           };
         }
       }
     } catch {
-      // Ignore network timeout
+      // Ignore search timeout
     }
   }
 
@@ -507,6 +597,8 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
   let metaDeposit: number | undefined;
   let metaMaint: number | undefined;
   let metaMaintFalse = false;
+  let metaSqFt: number | undefined;
+  let metaBrokerageMonths: number | undefined;
 
   if (/^https?:\/\//i.test(raw)) {
     try {
@@ -541,6 +633,10 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
       if (meta.structuredDeposit && meta.structuredDeposit > 0) metaDeposit = meta.structuredDeposit;
       if (meta.structuredMaint && meta.structuredMaint > 0) metaMaint = meta.structuredMaint;
       if (meta.structuredMaintFlag === false) metaMaintFalse = true;
+      if (meta.structuredSqFt && meta.structuredSqFt >= 150) metaSqFt = meta.structuredSqFt;
+      if (meta.structuredBrokerageMonths !== undefined) {
+        metaBrokerageMonths = meta.structuredBrokerageMonths;
+      }
 
       if (meta.ogTitle) {
         const cleanedMetaTitle = meta.ogTitle
@@ -616,7 +712,9 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
 
   const hasUserBrokOverride = input.brokerageMonths !== undefined && input.brokerageMonths >= 0;
   const extractedBrok =
-    extracted.brokerageMonths ?? (portalSource === "NoBroker" ? 0 : undefined);
+    metaBrokerageMonths ??
+    extracted.brokerageMonths ??
+    (portalSource === "NoBroker" ? 0 : undefined);
   const brokerageMonths = hasUserBrokOverride
     ? (input.brokerageMonths as number)
     : extractedBrok ?? 0;
@@ -663,7 +761,7 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
     exactCoords,
     isUserOverridePin,
     bhkLabel: extracted.bhk || "2 BHK",
-    areaSqFt: extracted.areaSqFt ?? null,
+    areaSqFt: metaSqFt ?? extracted.areaSqFt ?? null,
     advertisedRent,
     rentProvided,
     rentIsOverride: hasUserRentOverride,

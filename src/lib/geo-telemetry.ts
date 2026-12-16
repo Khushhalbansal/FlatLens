@@ -343,15 +343,28 @@ export async function resolveExactListingPoint(
     };
   }>(arcRevUrl, 3000);
 
-  const labelParts = [
+  const rawParts = [
     arcRev?.address?.Neighborhood || fallbackLabel,
     arcRev?.address?.District || arcRev?.address?.City,
   ].filter((x): x is string => Boolean(x && x.trim().length > 1));
 
-  const label =
-    labelParts.length > 0
-      ? Array.from(new Set(labelParts)).join(", ")
-      : fallbackLabel || `${city}`;
+  const seenTokens = new Set<string>();
+  const dedupedTokens: string[] = [];
+  for (const part of rawParts) {
+    for (const seg of part.split(",")) {
+      const cleanSeg = seg.trim();
+      if (cleanSeg.length <= 1) continue;
+      if (/^(?:india|maharashtra|karnataka|telangana|haryana|delhi|tamil nadu|uttar pradesh|west bengal|gujarat|rajasthan)$/i.test(cleanSeg)) {
+        continue;
+      }
+      const norm = cleanSeg.toLowerCase();
+      if (seenTokens.has(norm)) continue;
+      seenTokens.add(norm);
+      dedupedTokens.push(cleanSeg);
+    }
+  }
+
+  const label = dedupedTokens.length > 0 ? dedupedTokens.join(", ") : fallbackLabel || `${city}`;
 
   return {
     point: {
@@ -507,15 +520,24 @@ export async function geocodeIndianPlace(
     return null;
   };
 
-  // For specific streets, feet roads, landmarks, or directional West/East queries, try ArcGIS street index first
+  // Strip city-zone cardinal descriptors (e.g. "Bangalore East", "West Hyderabad") so broad micro-markets
+  // don't falsely trigger ArcGIS street/road matching onto an unrelated road name.
+  const streetProbe = cleaned
+    .replace(/\b(?:bangalore|bengaluru|hyderabad|pune|chennai|kolkata|delhi|gurgaon|gurugram|noida)\s+(?:east|west|north|south|central)\b/gi, "")
+    .replace(/\b(?:east|west|north|south|central)\s+(?:bangalore|bengaluru|hyderabad|pune|chennai|kolkata|delhi|mumbai|gurgaon|gurugram|noida)\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // For specific streets, feet roads, landmarks, or directional West/East suburb queries, try ArcGIS street index first
   // (Nominatim maps "Bhayandar West" onto Bank of India New Golden Nest in Bhayandar East!)
   const hasStreetOrDirection = /\b(road|feet|ft|marg|street|lane|west|east|tower|hotel|mall|sector|phase)\b/i.test(
-    cleaned
+    streetProbe
   );
   if (hasStreetOrDirection) {
-    const withoutCity = cleaned.replace(new RegExp(`\\b${city}\\b`, "gi"), "").trim();
+    const queryBase = streetProbe || cleaned;
+    const withoutCity = queryBase.replace(new RegExp(`\\b${city}\\b`, "gi"), "").trim();
     const arcStreetHit =
-      (await tryArcGisSingleLine(`${cleaned}, ${state}, India`, 86)) ||
+      (await tryArcGisSingleLine(`${queryBase}, ${state}, India`, 86)) ||
       (withoutCity ? await tryArcGisSingleLine(`${withoutCity}, ${state}, India`, 86) : null);
     if (arcStreetHit) {
       return { point: arcStreetHit, live: true, confidence: "STREET_LANDMARK_MATCH" };
@@ -835,6 +857,7 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     { cats: "Shopping Center", distance: 3800, max: 8 },
     { cats: "Supermarket,Department Store", distance: 3800, max: 10 },
     { cats: "Hospital,Pharmacy", distance: 3200, max: 10 },
+    { cats: "Park,Garden", distance: 3500, max: 8 },
     { cats: "School", distance: 2600, max: 8 },
   ];
 
@@ -1089,19 +1112,56 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     }
   }
 
-  // Deduplicate POIs with normalized names AND spatial proximity within same category (drops "Mira Road" vs "Mire Road" & bare street-name market spam)
+  // Deduplicate POIs with normalized names AND spatial proximity within same category (drops "Mira Road" vs "Mire Road" & noisy street/suburb/retail hits)
   const seenKeys = new Set<string>();
   const kept: NearbyPOI[] = [];
   for (const p of pois.sort((a, b) => a.distanceMeters - b.distanceMeters)) {
     if (/\b(?:travels|tourism|car rental|holidays)\b/i.test(p.name)) continue;
-    // Drop bare street names mis-tagged as markets (e.g. "Ramdev Park Road", "New Ghodbunder Road - Vimal Dairy Road")
+
+    // Drop administrative ward labels across POI categories
+    if (/\bward\s*\d+\b/i.test(p.name)) continue;
+
+    // Drop bare street/highway/expressway names mis-tagged as markets or malls
     if (
-      p.category === "market" &&
-      /\b(?:road|marg|street|lane)\b/i.test(p.name) &&
-      !/\b(?:market|bazaar|bazar|mandi|supermarket|mart|plaza|mall)\b/i.test(p.name)
+      (p.category === "market" || p.category === "mall") &&
+      /\b(?:road|rd|marg|street|st|lane|highway|expressway|peripheral|flyover)\b/i.test(p.name) &&
+      !/\b(?:market|bazaar|bazar|mandi|supermarket|mart|plaza|mall|galleria)\b/i.test(p.name)
     ) {
       continue;
     }
+
+    // Filter suburb/ward polygons, beaches, and plant nurseries masquerading as parks
+    if (p.category === "park") {
+      if (/\b(?:beach|nursery|farm\s*house)\b/i.test(p.name)) continue;
+      const hasParkKeyword =
+        /\b(?:park|garden|udyan|ground|maidan|lawn|botanical|bagh|bag|van|lake|talao|talav|jogging|playground|recreation|greens|bio|eco|complex|chowpatty|parkview)\b/i.test(
+          p.name
+        );
+      if (!hasParkKeyword) continue;
+    }
+
+    // Filter small retail/showroom/specialty shops mis-tagged by ArcGIS Shopping Center as malls
+    if (
+      p.category === "mall" &&
+      /\b(?:baby\s*shop|furniture|experience\s*cent(?:er|re)|tailor|traders|enterprises|showroom|motors|automobiles|eicher|truck|super\s*store|kirana|tiffins?|restaurant|hotel|bakery|salon|spa|jewellers|jewelers|opticals|footwear|garments|textiles|electronics|mobile|hardware)\b/i.test(
+        p.name
+      ) &&
+      !/\b(?:mall|plaza|galleria|shopping\s*cent(?:er|re)|arcade|city\s*cent(?:er|re))\b/i.test(p.name)
+    ) {
+      continue;
+    }
+
+    // Filter eateries mis-tagged as supermarkets
+    if (
+      p.category === "supermarket" &&
+      /\b(?:tiffins?|restaurant|dhaba|cafe|bakery|sweets?|caterers|motors|jewellers)\b/i.test(p.name) &&
+      !/\b(?:super\s*market|supermarket|mart|bazaar|bazar|hypermarket|fresh|more|reliance|dmart|spencer|star)\b/i.test(
+        p.name
+      )
+    ) {
+      continue;
+    }
+
     const normName = p.name
       .toLowerCase()
       .replace(/\b(railway|station|metro|junction|west|east|north|south|halt|co\s*op|prem|soc|ltd)\b/g, "")
