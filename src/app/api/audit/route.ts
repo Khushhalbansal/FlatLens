@@ -15,7 +15,7 @@ export async function POST(req: Request) {
     const city = body.city || "Bengaluru";
     const report = await runPropertyTruthAudit({
       listingInput: body.listingInput.trim(),
-      workplace: (body.workplace || city).trim(),
+      workplace: (body.workplace || "").trim(),
       city,
       advertisedRent: body.advertisedRent,
       maintenance: body.maintenance,
@@ -24,6 +24,8 @@ export async function POST(req: Request) {
       brokerageMonths: body.brokerageMonths,
       claimedMetroMinutes: body.claimedMetroMinutes,
       listingText: body.listingText,
+      overrideLat: typeof body.overrideLat === "number" ? body.overrideLat : undefined,
+      overrideLng: typeof body.overrideLng === "number" ? body.overrideLng : undefined,
     });
 
     return NextResponse.json({ report });

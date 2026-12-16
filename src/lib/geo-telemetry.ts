@@ -1,4 +1,11 @@
-import type { CityName, CommuteReality, GeoPoint, NearbyPOI, TelemetrySnapshot } from "./types";
+import type {
+  CityName,
+  CommuteReality,
+  GeoPoint,
+  LocationConfidence,
+  NearbyPOI,
+  TelemetrySnapshot,
+} from "./types";
 
 export const CITY_ANCHORS: Record<CityName, { lat: number; lng: number }> = {
   Bengaluru: { lat: 12.9716, lng: 77.5946 },
@@ -301,7 +308,7 @@ export async function resolveExactListingPoint(
   coords: { lat: number; lng: number },
   fallbackLabel: string,
   city: CityName
-): Promise<{ point: GeoPoint; live: boolean }> {
+): Promise<{ point: GeoPoint; live: boolean; confidence: LocationConfidence }> {
   const googleKey = getGoogleMapsKey();
   if (googleKey) {
     const gRevUrl = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${coords.lat},${coords.lng}&key=${encodeURIComponent(
@@ -320,6 +327,7 @@ export async function resolveExactListingPoint(
           label: addr.split(",").slice(0, 3).join(", "),
         },
         live: true,
+        confidence: "EXACT_BUILDING_GPS",
       };
     }
   }
@@ -352,13 +360,48 @@ export async function resolveExactListingPoint(
       label,
     },
     live: true,
+    confidence: "EXACT_BUILDING_GPS",
   };
+}
+
+async function tryFirecrawlAddressRefine(query: string, city: CityName): Promise<string | null> {
+  const fcKey = process.env.FIRECRAWL_API_KEY?.trim();
+  if (!fcKey || query.length < 4) return null;
+  try {
+    const res = await fetch("https://api.firecrawl.dev/v2/search", {
+      method: "POST",
+      signal: AbortSignal.timeout(3800),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${fcKey}`,
+      },
+      body: JSON.stringify({
+        query: `${query} ${city} address pincode road`,
+        limit: 2,
+      }),
+    });
+    if (!res.ok) return null;
+    const j = (await res.json()) as {
+      data?: { web?: Array<{ title?: string; description?: string }> };
+    };
+    const text = (j.data?.web || [])
+      .map((w) => `${w.title || ""} ${w.description || ""}`)
+      .join(" ");
+    const roadPinMatch = text.match(
+      /([A-Za-z0-9\s]+(?:Road|Marg|Street|Avenue|Sector\s*\d+|Phase\s*\d+)[^,.]{0,40})/i
+    );
+    const pinMatch = text.match(/\b([1-8]\d{5})\b/);
+    const refined = [roadPinMatch?.[1]?.trim(), pinMatch?.[1]].filter(Boolean).join(", ");
+    return refined.length > 4 ? refined : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function geocodeIndianPlace(
   query: string,
   city: CityName
-): Promise<{ point: GeoPoint; live: boolean }> {
+): Promise<{ point: GeoPoint; live: boolean; confidence: LocationConfidence }> {
   const anchor = CITY_ANCHORS[city];
   const state = CITY_STATES[city];
   const cleaned = query
@@ -396,6 +439,7 @@ export async function geocodeIndianPlace(
               label: (item.formatted_address || cleaned).split(",").slice(0, 3).join(", "),
             },
             live: true,
+            confidence: "STREET_LANDMARK_MATCH",
           };
         }
       }
@@ -474,7 +518,7 @@ export async function geocodeIndianPlace(
       (await tryArcGisSingleLine(`${cleaned}, ${state}, India`, 86)) ||
       (withoutCity ? await tryArcGisSingleLine(`${withoutCity}, ${state}, India`, 86) : null);
     if (arcStreetHit) {
-      return { point: arcStreetHit, live: true };
+      return { point: arcStreetHit, live: true, confidence: "STREET_LANDMARK_MATCH" };
     }
   }
 
@@ -495,18 +539,35 @@ export async function geocodeIndianPlace(
     return {
       point: nomHit,
       live: true,
+      confidence: hasStreetOrDirection ? "STREET_LANDMARK_MATCH" : "SUBURB_CENTROID_APPROX",
     };
+  }
+
+  // Zero-billing web search refinement for obscure society/tower names missing a street road
+  if (!hasStreetOrDirection && !hubMatch) {
+    const refined = await tryFirecrawlAddressRefine(cleaned, city);
+    if (refined) {
+      const arcRefined = await tryArcGisSingleLine(`${refined}, ${city}, India`, 78);
+      if (arcRefined) {
+        return { point: arcRefined, live: true, confidence: "WEB_SEARCH_REFINED" };
+      }
+    }
   }
 
   const arcFallback = await tryArcGisSingleLine(`${cleaned}, ${city}, India`, 70);
   if (arcFallback) {
-    return { point: arcFallback, live: true };
+    return {
+      point: arcFallback,
+      live: true,
+      confidence: hasStreetOrDirection ? "STREET_LANDMARK_MATCH" : "SUBURB_CENTROID_APPROX",
+    };
   }
 
   if (hubMatch) {
     return {
       point: { lat: hubMatch.lat, lng: hubMatch.lng, label: hubMatch.label },
       live: false,
+      confidence: "SUBURB_CENTROID_APPROX",
     };
   }
 
@@ -517,6 +578,7 @@ export async function geocodeIndianPlace(
       label: `${cleaned || city} (${city} Center Approx)`,
     },
     live: false,
+    confidence: "SUBURB_CENTROID_APPROX",
   };
 }
 
@@ -545,14 +607,77 @@ function detectChokepoint(city: CityName, originLabel: string, destLabel: string
   return "Hinjewadi Phase 1 / Wakad Flyover";
 }
 
+async function fetchValhallaWalkMinutes(
+  origin: GeoPoint,
+  target: { lat: number; lng: number }
+): Promise<{ walkMinutes: number; walkKm: number } | null> {
+  try {
+    const res = await fetch("https://valhalla1.openstreetmap.de/route", {
+      method: "POST",
+      signal: AbortSignal.timeout(3200),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        locations: [
+          { lat: origin.lat, lon: origin.lng },
+          { lat: target.lat, lon: target.lng },
+        ],
+        costing: "pedestrian",
+        units: "kilometers",
+      }),
+    });
+    if (!res.ok) return null;
+    const j = (await res.json()) as { trip?: { summary?: { time?: number; length?: number } } };
+    const secs = j.trip?.summary?.time;
+    const len = j.trip?.summary?.length;
+    if (typeof secs === "number" && secs > 0) {
+      return {
+        walkMinutes: Math.max(2, Math.round(secs / 60)),
+        walkKm: typeof len === "number" ? Math.round(len * 10) / 10 : 0,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function computeCommuteReality(
   origin: GeoPoint,
-  destination: GeoPoint,
+  destination: GeoPoint | null,
   city: CityName,
   claimedMinutes: number | null,
   nearestMetroName: string | null,
-  nearestMetroKm: number | null
+  nearestMetroKm: number | null,
+  nearestMetroPoint?: { lat: number; lng: number } | null
 ): Promise<CommuteReality> {
+  const valhallaPromise =
+    nearestMetroPoint ? fetchValhallaWalkMinutes(origin, nearestMetroPoint) : Promise.resolve(null);
+
+  if (!destination) {
+    const valhallaWalk = await valhallaPromise;
+    const walkingToTransitMinutes =
+      valhallaWalk?.walkMinutes ??
+      (nearestMetroKm !== null ? Math.max(2, Math.round(((nearestMetroKm * 1.3) / 4.5) * 60)) : 0);
+
+    return {
+      hasWorkplace: false,
+      claimedMinutes,
+      claimedText: claimedMinutes ? `${claimedMinutes} min claimed` : "Not stated in listing",
+      offPeakMinutes: 0,
+      peakMinutes: 0,
+      walkingToTransitMinutes,
+      distanceKm: 0,
+      slowdownMultiplier: null,
+      routeSummary:
+        nearestMetroName && nearestMetroKm !== null
+          ? `${valhallaWalk?.walkKm || nearestMetroKm.toFixed(1)} km (${walkingToTransitMinutes} min real walk) to ${nearestMetroName} · Enter workplace to calculate daily commute`
+          : "Enter your workplace / college above to measure peak-hour road & transit commute.",
+      chokepointWarning: "Workplace not entered",
+      routeCoordinates: [],
+      sourceMode: "NOT_APPLICABLE",
+    };
+  }
+
   const googleKey = getGoogleMapsKey();
   let distanceKm = 0;
   let offPeakMinutes = 0;
@@ -589,13 +714,16 @@ export async function computeCommuteReality(
   }
 
   const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${origin.lng},${origin.lat};${destination.lng},${destination.lat}?overview=full&geometries=geojson`;
-  const osrm = await fetchJsonWithTimeout<{
-    routes?: Array<{
-      distance: number;
-      duration: number;
-      geometry?: { coordinates: Array<[number, number]> };
-    }>;
-  }>(osrmUrl, 4200);
+  const [osrm, valhallaWalk] = await Promise.all([
+    fetchJsonWithTimeout<{
+      routes?: Array<{
+        distance: number;
+        duration: number;
+        geometry?: { coordinates: Array<[number, number]> };
+      }>;
+    }>(osrmUrl, 4200),
+    valhallaPromise,
+  ]);
 
   if (osrm?.routes && osrm.routes.length > 0) {
     const r = osrm.routes[0];
@@ -615,7 +743,8 @@ export async function computeCommuteReality(
   const peakMinutes =
     peakMinutesOverride ?? Math.max(offPeakMinutes + 4, Math.round(offPeakMinutes * multiplier));
   const walkingToTransitMinutes =
-    nearestMetroKm !== null ? Math.max(2, Math.round((nearestMetroKm / 4.5) * 60)) : Math.round(distanceKm * 3);
+    valhallaWalk?.walkMinutes ??
+    (nearestMetroKm !== null ? Math.max(2, Math.round(((nearestMetroKm * 1.3) / 4.5) * 60)) : Math.round(distanceKm * 3));
 
   const slowdownMultiplier =
     claimedMinutes && claimedMinutes > 0
@@ -626,10 +755,11 @@ export async function computeCommuteReality(
 
   const routeSummary =
     nearestMetroName && nearestMetroKm !== null && nearestMetroKm <= 2.5
-      ? `${nearestMetroKm.toFixed(1)} km (${walkingToTransitMinutes} min walk/e-auto) to ${nearestMetroName} · ${distanceKm} km total to workplace`
+      ? `${valhallaWalk?.walkKm || nearestMetroKm.toFixed(1)} km (${walkingToTransitMinutes} min walk) to ${nearestMetroName} · ${distanceKm} km total to workplace`
       : `${distanceKm} km road corridor · ${offPeakMinutes} min off-peak vs. ${peakMinutes} min at 9:15 AM`;
 
   return {
+    hasWorkplace: true,
     claimedMinutes,
     claimedText: claimedMinutes ? `${claimedMinutes} min claimed` : "Not stated in listing",
     offPeakMinutes,
@@ -753,7 +883,11 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
       ),
     ]);
 
-  const [aqiData, elevData, arcRevData, revData, googleRevData, googlePois] =
+  const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=geosearch&gsradius=3500&gscoord=${point.lat.toFixed(
+    5
+  )}|${point.lng.toFixed(5)}&gslimit=12&format=json`;
+
+  const [aqiData, elevData, arcRevData, revData, wikiData, googleRevData, googlePois] =
     await Promise.all([
       fetchJsonWithTimeout<{
         current?: { us_aqi?: number; pm10?: number; pm2_5?: number };
@@ -766,6 +900,9 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
         display_name?: string;
         address?: Record<string, string>;
       }>(nomRevUrl, 3200),
+      fetchJsonWithTimeout<{
+        query?: { geosearch?: Array<{ pageid: number; title: string; lat: number; lon: number; dist: number }> };
+      }>(wikiUrl, 3200),
       googleRevPromise,
       googleKey ? fetchGoogleNearbyPlaces(point, googleKey) : Promise.resolve([] as NearbyPOI[]),
     ]);
@@ -782,6 +919,13 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
   const pm10 =
     typeof aqiData?.current?.pm10 === "number" ? Math.round(aqiData.current.pm10 * 10) / 10 : null;
 
+  const wikiGeo = wikiData?.query?.geosearch || [];
+  const nearWaterBody = wikiGeo.find(
+    (w) =>
+      w.dist <= 1800 &&
+      /\b(?:river|creek|lake|canal|nallah|nala|lagoon|pond|tank)\b/i.test(w.title)
+  );
+
   let elevationMeters: number | null = null;
   let surroundingMinElevation: number | null = null;
   let elevationDeltaMeters: number | null = null;
@@ -795,15 +939,21 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     surroundingMinElevation = Math.round(Math.min(...neighbors));
     elevationDeltaMeters = Math.round((elevData.elevation[0] - avgNeighbor) * 10) / 10;
 
-    if (elevationMeters < 15 || elevationDeltaMeters <= -4.5) {
+    if (elevationDeltaMeters <= -4.5 || (elevationMeters <= 10 && (nearWaterBody || elevationDeltaMeters <= -2.0))) {
       floodRisk = "High";
       floodReason =
-        elevationMeters < 15
-          ? `Low coastal/riverine elevation (${elevationMeters}m ASL) — high monsoon pooling risk.`
-          : `Sits ${Math.abs(elevationDeltaMeters)}m below surrounding 1km terrain (drainage basin).`;
-    } else if (elevationDeltaMeters <= -1.5) {
+        elevationDeltaMeters <= -4.5
+          ? `Sits ${Math.abs(elevationDeltaMeters)}m below surrounding 1km terrain (drainage basin).`
+          : nearWaterBody
+          ? `Low elevation (${elevationMeters}m ASL) within ${(nearWaterBody.dist / 1000).toFixed(1)} km of ${nearWaterBody.title} — monsoon waterlogging risk.`
+          : `Low coastal elevation (${elevationMeters}m ASL) in local dip (${elevationDeltaMeters}m).`;
+    } else if (elevationMeters < 15 || elevationDeltaMeters <= -1.5 || nearWaterBody) {
       floodRisk = "Moderate";
-      floodReason = `Slightly below immediate neighbors (${elevationDeltaMeters}m); inspect basement/approach road.`;
+      floodReason = nearWaterBody
+        ? `${elevationMeters}m ASL near ${nearWaterBody.title} (${(nearWaterBody.dist / 1000).toFixed(1)} km) — check street drainage.`
+        : elevationMeters < 15
+        ? `Coastal elevation (${elevationMeters}m ASL); verify society plinth height & storm drains.`
+        : `Slightly below immediate neighbors (${elevationDeltaMeters}m); inspect basement drainage.`;
     } else {
       floodRisk = "Low";
       floodReason = `Elevated terrain (${elevationMeters}m ASL, +${elevationDeltaMeters}m vs. local avg).`;
@@ -907,6 +1057,26 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
       );
     }
   });
+
+  // Merge Wikimedia Geosearch landmark POIs (notable hospitals, metro stations, malls)
+  for (const w of wikiGeo) {
+    if (w.dist > 4000) continue;
+    let wCat: NearbyPOI["category"] | null = null;
+    if (/\b(?:metro station|railway station)\b/i.test(w.title)) wCat = "metro";
+    else if (/\bhospital\b/i.test(w.title)) wCat = "hospital";
+    else if (/\bmall\b/i.test(w.title)) wCat = "mall";
+    if (!wCat) continue;
+    pois.push(
+      withTravelTimes({
+        id: `wiki-${wCat}-${w.pageid}`,
+        name: w.title,
+        category: wCat,
+        distanceMeters: Math.round(w.dist),
+        lat: w.lat,
+        lng: w.lon,
+      })
+    );
+  }
 
   // Augment from regional POI anchors within 3.8km when a key category returned fewer than 2 hits
   for (const fb of REGIONAL_POIS) {

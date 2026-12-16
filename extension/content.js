@@ -53,12 +53,23 @@
 
   btn.addEventListener("click", () => {
     chrome.storage.sync.get(
-      { flatlensHost: "https://flatlens-one.vercel.app", workplace: "Bagmane Tech Park, CV Raman Nagar" },
+      { flatlensHost: "https://flatlens-one.vercel.app", workplace: "" },
       (cfg) => {
-        const snippet = `${title} ${window.location.href}`.slice(0, 260);
+        const href = window.location.href;
+        // Extract visible specs directly from hydrated portal/Google Maps DOM
+        const moneyTokens =
+          pageText.match(
+            /(?:rent|deposit|security|maint(?:enance)?)\s*[:|\-\n\s]*(?:₹|rs\.?)\s*\d[\d,.]*\s*(?:k|lac|lakh|l)?|\b\d{3,4}\s*(?:sq\.?\s*ft\.?|sqft)\b|\b[1-5]\s*bhk\b|\bmaint(?:enance)?\s*(?:included|incl\.?|inclusive)\b/gi
+          ) || [];
+        const addrMatch = pageText.match(/(?:address|landmarks?)\s*[:|\-\n]+\s*([^\n]{5,90})/i);
+        const isGoogleMaps = /google\.[^/]+\/maps/i.test(href);
+        const snippet = isGoogleMaps
+          ? href
+          : `${href} ${title} ${addrMatch ? addrMatch[1] : ""} ${moneyTokens.slice(0, 6).join(" ")}`.slice(0, 460);
+        const wpParam = cfg.workplace ? `&workplace=${encodeURIComponent(cfg.workplace)}` : "";
         const target = `${cfg.flatlensHost.replace(/\/$/, "")}/?q=${encodeURIComponent(
           snippet
-        )}&workplace=${encodeURIComponent(cfg.workplace)}`;
+        )}${wpParam}`;
         window.open(target, "_blank", "noopener");
       }
     );

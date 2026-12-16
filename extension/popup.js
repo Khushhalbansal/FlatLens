@@ -8,7 +8,7 @@ const statusEl = document.getElementById("status");
 chrome.storage.sync.get(
   {
     flatlensHost: "https://flatlens-one.vercel.app",
-    workplace: "Bagmane Tech Park, CV Raman Nagar",
+    workplace: "",
   },
   (cfg) => {
     hostInput.value = cfg.flatlensHost;
@@ -27,8 +27,8 @@ useProdBtn.addEventListener("click", () => {
 saveBtn.addEventListener("click", () => {
   chrome.storage.sync.set(
     {
-      flatlensHost: hostInput.value.trim() || "http://localhost:3099",
-      workplace: workplaceInput.value.trim() || "Bagmane Tech Park, CV Raman Nagar",
+      flatlensHost: hostInput.value.trim() || "https://flatlens-one.vercel.app",
+      workplace: workplaceInput.value.trim(),
     },
     () => {
       statusEl.textContent = "Saved! Visit any listing to audit.";

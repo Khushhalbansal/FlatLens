@@ -18,13 +18,13 @@ import {
 const PROD_HOST = "https://flatlens-one.vercel.app";
 
 export default function ExtensionView() {
-  const [workplace, setWorkplace] = useState("Bagmane Tech Park, CV Raman Nagar");
+  const [workplace, setWorkplace] = useState("");
   const [copied, setCopied] = useState(false);
   const bookmarkLinkRef = useRef<HTMLAnchorElement | null>(null);
 
   const bookmarkletHref = useMemo(() => {
-    const wp = encodeURIComponent(workplace.trim() || "Bagmane Tech Park");
-    const code = `(()=>{const t=document.title||location.hostname;const b=(document.body&&document.body.innerText||'').slice(0,4000);const m=b.match(/(?:₹|rs\\.?)\\s*\\d[\\d,.]*\\s*(?:k|lakh|l)?|\\d{2,3}\\s*k\\b|\\d+\\s*bhk|\\d+\\s*min\\s*(?:walk|from)\\s*metro/gi)||[];const q=(t+' '+m.slice(0,5).join(' ')+' '+location.href).slice(0,260);window.open('${PROD_HOST}/?q='+encodeURIComponent(q)+'&workplace=${wp}','_blank','noopener');})();`;
+    const wp = workplace.trim() ? `&workplace=${encodeURIComponent(workplace.trim())}` : "";
+    const code = `(()=>{const t=document.title||location.hostname;const h=location.href;const b=(document.body&&document.body.innerText||'').slice(0,8000);const m=b.match(/(?:rent|deposit|security|maint(?:enance)?)\\s*[:|\\-\\n\\s]*(?:₹|rs\\.?)\\s*\\d[\\d,.]*\\s*(?:k|lac|lakh|l)?|\\b\\d{3,4}\\s*(?:sq\\.?\\s*ft\\.?|sqft)\\b|\\b[1-5]\\s*bhk\\b|maint(?:enance)?\\s*(?:included|inclusive)/gi)||[];const a=b.match(/(?:address|landmarks?)\\s*[:|\\-\\n]+\\s*([^\\n]{5,90})/i);const q=/google\\.[^/]+\\/maps/i.test(h)?h:(h+' '+t+' '+(a?a[1]:'')+' '+m.slice(0,6).join(' ')).slice(0,440);window.open('${PROD_HOST}/?q='+encodeURIComponent(q)+'${wp}','_blank','noopener');})();`;
     return `javascript:${code}`;
   }, [workplace]);
 
@@ -79,7 +79,7 @@ export default function ExtensionView() {
                   type="text"
                   value={workplace}
                   onChange={(e) => setWorkplace(e.target.value)}
-                  placeholder="e.g. Bagmane Tech Park, CV Raman Nagar"
+                  placeholder="Optional: e.g. BKC Mumbai / Bagmane Tech Park / Cyber City"
                   className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-slate-900"
                 />
               </div>

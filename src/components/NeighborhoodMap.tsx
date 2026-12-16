@@ -11,6 +11,8 @@ interface NeighborhoodMapProps {
   onSelectBulk?: (id: string) => void;
   cityCenter?: { lat: number; lng: number; label: string };
   showFloodOverlay?: boolean;
+  allowPinClick?: boolean;
+  onRelocatePin?: (lat: number, lng: number) => void;
   heightClass?: string;
   heightPx?: number;
 }
@@ -37,6 +39,8 @@ export default function NeighborhoodMap({
   onSelectBulk,
   cityCenter,
   showFloodOverlay = false,
+  allowPinClick = false,
+  onRelocatePin,
   heightClass = "h-64",
   heightPx = 270,
 }: NeighborhoodMapProps) {
@@ -132,16 +136,18 @@ export default function NeighborhoodMap({
 
     if (bulkReports && bulkReports.length > 0) {
       const workplace = bulkReports[0].workplacePoint;
-      L.circleMarker([workplace.lat, workplace.lng], {
-        radius: 9,
-        color: "#0F172A",
-        fillColor: "#0F172A",
-        fillOpacity: 1,
-        weight: 2,
-      })
-        .bindPopup(`<strong>Workplace</strong><br/>${workplace.label}`)
-        .addTo(group);
-      boundsPoints.push([workplace.lat, workplace.lng]);
+      if (workplace) {
+        L.circleMarker([workplace.lat, workplace.lng], {
+          radius: 9,
+          color: "#0F172A",
+          fillColor: "#0F172A",
+          fillOpacity: 1,
+          weight: 2,
+        })
+          .bindPopup(`<strong>Workplace</strong><br/>${workplace.label}`)
+          .addTo(group);
+        boundsPoints.push([workplace.lat, workplace.lng]);
+      }
 
       for (const item of bulkReports) {
         const color =
@@ -244,18 +250,20 @@ export default function NeighborhoodMap({
         )
         .addTo(group);
 
-      L.circleMarker([workplacePoint.lat, workplacePoint.lng], {
-        radius: 8,
-        color: "#FFFFFF",
-        fillColor: "#0F172A",
-        fillOpacity: 1,
-        weight: 2,
-      })
-        .bindPopup(`<strong>Workplace</strong><br/>${workplacePoint.label}`)
-        .addTo(group);
+      if (workplacePoint) {
+        L.circleMarker([workplacePoint.lat, workplacePoint.lng], {
+          radius: 8,
+          color: "#FFFFFF",
+          fillColor: "#0F172A",
+          fillOpacity: 1,
+          weight: 2,
+        })
+          .bindPopup(`<strong>Workplace</strong><br/>${workplacePoint.label}`)
+          .addTo(group);
+        boundsPoints.push([workplacePoint.lat, workplacePoint.lng]);
+      }
 
       boundsPoints.push([propertyPoint.lat, propertyPoint.lng]);
-      boundsPoints.push([workplacePoint.lat, workplacePoint.lng]);
     } else if (cityCenter) {
       L.circleMarker([cityCenter.lat, cityCenter.lng], {
         radius: 9,
@@ -281,6 +289,26 @@ export default function NeighborhoodMap({
       map.setView(boundsPoints[0], 14);
     }
   }, [report, bulkReports, selectedBulkId, cityCenter, showFloodOverlay, onSelectBulk]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const container = map.getContainer();
+    container.style.cursor = allowPinClick ? "crosshair" : "";
+    if (!allowPinClick || !onRelocatePin) return;
+
+    const handleMapClick = (e: L.LeafletMouseEvent) => {
+      onRelocatePin(
+        Math.round(e.latlng.lat * 100000) / 100000,
+        Math.round(e.latlng.lng * 100000) / 100000
+      );
+    };
+    map.on("click", handleMapClick);
+    return () => {
+      map.off("click", handleMapClick);
+      container.style.cursor = "";
+    };
+  }, [allowPinClick, onRelocatePin]);
 
   return (
     <div className="relative w-full">

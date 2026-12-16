@@ -130,10 +130,10 @@ export default function BulkCompareView({
 
   const sortedReports = bulkResult
     ? [...bulkResult.reports].sort((a, b) => {
-        if (sortBy === "cost") return a.monthlyCost.totalTrueMonthly - b.monthlyCost.totalTrueMonthly;
-        if (sortBy === "commute") return a.commute.peakMinutes - b.commute.peakMinutes;
-        return b.truthScore - a.truthScore;
-      })
+      if (sortBy === "cost") return a.monthlyCost.totalTrueMonthly - b.monthlyCost.totalTrueMonthly;
+      if (sortBy === "commute") return a.commute.peakMinutes - b.commute.peakMinutes;
+      return b.truthScore - a.truthScore;
+    })
     : [];
 
   const winner = bulkResult?.reports.find((r) => r.id === bulkResult.winnerId) ?? null;
@@ -345,11 +345,10 @@ export default function BulkCompareView({
                     key={mode}
                     type="button"
                     onClick={() => setSortBy(mode)}
-                    className={`px-2.5 py-1 rounded border text-[11px] uppercase ${
-                      sortBy === mode
-                        ? "bg-slate-900 text-white border-slate-900"
-                        : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                    }`}
+                    className={`px-2.5 py-1 rounded border text-[11px] uppercase ${sortBy === mode
+                      ? "bg-slate-900 text-white border-slate-900"
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                      }`}
                   >
                     {mode}
                   </button>
@@ -379,9 +378,8 @@ export default function BulkCompareView({
                       <tr
                         key={item.id}
                         onClick={() => setSelectedId(item.id)}
-                        className={`cursor-pointer transition-colors ${
-                          isSelected ? "bg-emerald-50/40" : "hover:bg-slate-50"
-                        }`}
+                        className={`cursor-pointer transition-colors ${isSelected ? "bg-emerald-50/40" : "hover:bg-slate-50"
+                          }`}
                       >
                         <td className="py-3 px-4">
                           <div className="font-semibold text-slate-900 flex items-center gap-1.5">
@@ -396,28 +394,33 @@ export default function BulkCompareView({
                         </td>
                         <td className="py-3 px-4 font-mono-num font-bold">
                           <span
-                            className={`px-2 py-0.5 rounded border text-xs ${
-                              item.truthScore >= 76
-                                ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                                : item.truthScore >= 55
+                            className={`px-2 py-0.5 rounded border text-xs ${item.truthScore >= 76
+                              ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                              : item.truthScore >= 55
                                 ? "bg-amber-50 border-amber-200 text-amber-700"
                                 : "bg-rose-50 border-rose-200 text-rose-700"
-                            }`}
+                              }`}
                           >
                             {item.truthScore}/100
                           </span>
                         </td>
                         <td className="py-3 px-4 font-mono-num text-slate-600">
-                          ₹{item.monthlyCost.advertisedRent.toLocaleString("en-IN")}
+                          {item.monthlyCost.advertisedRent > 0
+                            ? `₹${item.monthlyCost.advertisedRent.toLocaleString("en-IN")}`
+                            : "Not stated"}
                         </td>
                         <td className="py-3 px-4 font-mono-num font-semibold text-slate-900">
-                          ₹{item.monthlyCost.totalTrueMonthly.toLocaleString("en-IN")}
-                          <span className="block text-[10px] text-rose-600">
-                            +{item.monthlyCost.hiddenInflationPct}%
-                          </span>
+                          {item.monthlyCost.totalTrueMonthly > 0
+                            ? `₹${item.monthlyCost.totalTrueMonthly.toLocaleString("en-IN")}`
+                            : "—"}
+                          {item.monthlyCost.hiddenInflationPct > 0 && (
+                            <span className="block text-[10px] text-rose-600">
+                              +{item.monthlyCost.hiddenInflationPct}%
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4 font-mono-num text-slate-800">
-                          {item.commute.peakMinutes} min
+                          {item.commute.hasWorkplace ? `${item.commute.peakMinutes} min` : "No office"}
                           {item.commute.claimedMinutes && (
                             <span className="block text-[10px] text-slate-400">
                               ad: {item.commute.claimedMinutes}m

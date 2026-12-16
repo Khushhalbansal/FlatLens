@@ -14,6 +14,18 @@ export type PortalSource =
 
 export type RiskTier = "LOW RISK" | "MODERATE RISK" | "HIGH RISK";
 
+export type CostLineStatus =
+  | "VERIFIED_LISTING"
+  | "USER_OVERRIDE"
+  | "CITY_BENCHMARK"
+  | "NOT_PROVIDED";
+
+export type LocationConfidence =
+  | "EXACT_BUILDING_GPS"
+  | "STREET_LANDMARK_MATCH"
+  | "WEB_SEARCH_REFINED"
+  | "SUBURB_CENTROID_APPROX";
+
 export interface GeoPoint {
   lat: number;
   lng: number;
@@ -42,6 +54,7 @@ export interface NearbyPOI {
 }
 
 export interface CommuteReality {
+  hasWorkplace: boolean;
   claimedMinutes: number | null;
   claimedText: string;
   offPeakMinutes: number;
@@ -52,7 +65,7 @@ export interface CommuteReality {
   routeSummary: string;
   chokepointWarning: string;
   routeCoordinates: [number, number][];
-  sourceMode: "LIVE_GOOGLE_MAPS" | "LIVE_OSRM" | "HAVERSINE_ESTIMATE";
+  sourceMode: "LIVE_GOOGLE_MAPS" | "LIVE_OSRM" | "HAVERSINE_ESTIMATE" | "NOT_APPLICABLE";
 }
 
 export interface TelemetrySnapshot {
@@ -119,15 +132,24 @@ export interface SocietyHazardRecord {
 
 export interface TrueMonthlyCost {
   advertisedRent: number;
+  rentStatus: CostLineStatus;
   hiddenMaintenance: number;
-  maintenanceStatus: "included" | "explicit" | "estimated_hidden";
+  maintenanceStatus: "included" | "explicit" | "estimated_hidden" | "not_provided";
+  estimatedExtraMaintenanceHint: number;
   amortizedBrokerage: number;
+  brokerageStatus: CostLineStatus;
   peakCommuteMonthly: number;
+  commuteStatus: CostLineStatus;
   waterTankerMonthlyAvg: number;
+  tankerStatus: CostLineStatus;
   depositAmount: number;
+  depositStatus: CostLineStatus;
   depositOpportunityCost: number;
+  verifiedMonthlyCommit: number;
   totalTrueMonthly: number;
   hiddenInflationPct: number;
+  areaSqFt: number | null;
+  rentPerSqFt: number | null;
 }
 
 export interface AuditInput {
@@ -141,6 +163,8 @@ export interface AuditInput {
   brokerageMonths?: number;
   claimedMetroMinutes?: number;
   listingText?: string;
+  overrideLat?: number;
+  overrideLng?: number;
 }
 
 export interface AuditReport {
@@ -151,21 +175,33 @@ export interface AuditReport {
   originalUrl?: string;
   propertyTitle: string;
   locality: string;
+  locationConfidence: LocationConfidence;
   bhkLabel: string;
+  areaSqFt: number | null;
   propertyPoint: GeoPoint;
-  workplacePoint: GeoPoint;
+  workplacePoint: GeoPoint | null;
   truthScore: number;
   riskTier: RiskTier;
   subScores: {
-    commuteHonesty: number;
+    commuteHonesty: number | null;
     environmentalSafety: number;
-    priceTransparency: number;
-    societyHealth: number;
+    priceTransparency: number | null;
+    societyHealth: number | null;
+  };
+  scoreCompleteness: {
+    verifiedDimensions: number;
+    totalDimensions: number;
+    unratedDimensions: string[];
   };
   commute: CommuteReality;
   telemetry: TelemetrySnapshot;
   flags: ForensicFlag[];
   societyHistory: SocietyHazardRecord | null;
+  localityAdvisory: {
+    areaName: string;
+    note: string;
+    depositNormMonths: number;
+  } | null;
   monthlyCost: TrueMonthlyCost;
   verdictSummary: string;
 }

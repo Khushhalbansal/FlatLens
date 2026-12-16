@@ -7,27 +7,37 @@ import {
 } from "./geo-telemetry";
 import type { AuditInput, AuditReport, BulkAuditResult } from "./types";
 import { parseListingInput } from "./url-parser";
-import { findMatchingSociety } from "./vault-store";
+import { findLocalityAdvisory, findMatchingSociety } from "./vault-store";
 
 export async function runPropertyTruthAudit(input: AuditInput): Promise<AuditReport> {
   const parsed = await parseListingInput(input);
+  const hasWorkplace = Boolean(input.workplace && input.workplace.trim().length > 1);
 
   const [originGeo, destGeo, societyHistory] = await Promise.all([
     parsed.exactCoords
       ? resolveExactListingPoint(parsed.exactCoords, parsed.localityQuery, parsed.city)
       : geocodeIndianPlace(parsed.localityQuery, parsed.city),
-    geocodeIndianPlace(input.workplace || parsed.city, parsed.city),
+    hasWorkplace
+      ? geocodeIndianPlace(input.workplace.trim(), parsed.city)
+      : Promise.resolve(null),
     findMatchingSociety(`${parsed.propertyTitle} ${parsed.localityQuery}`, parsed.city),
   ]);
 
-  const telemetry = await fetchHyperlocalTelemetry(originGeo.point);
+  const [telemetry, localityAdvisory] = await Promise.all([
+    fetchHyperlocalTelemetry(originGeo.point),
+    findLocalityAdvisory(originGeo.point.label, parsed.city),
+  ]);
+
+  const nearestTransitPoi = telemetry.pois.find((p) => p.category === "metro" || p.category === "bus") ?? null;
+
   const commute = await computeCommuteReality(
     originGeo.point,
-    destGeo.point,
+    destGeo ? destGeo.point : null,
     parsed.city,
     parsed.claimedMetroMinutes,
     telemetry.nearestMetroName,
-    telemetry.nearestMetroKm
+    telemetry.nearestMetroKm,
+    nearestTransitPoi ? { lat: nearestTransitPoi.lat, lng: nearestTransitPoi.lng } : null
   );
 
   const forensic = analyzeBrokerClickbaitAndCosts(
@@ -45,16 +55,20 @@ export async function runPropertyTruthAudit(input: AuditInput): Promise<AuditRep
     originalUrl: parsed.originalUrl,
     propertyTitle: parsed.propertyTitle,
     locality: originGeo.point.label,
+    locationConfidence: parsed.isUserOverridePin ? "EXACT_BUILDING_GPS" : originGeo.confidence,
     bhkLabel: parsed.bhkLabel,
+    areaSqFt: parsed.areaSqFt,
     propertyPoint: originGeo.point,
-    workplacePoint: destGeo.point,
+    workplacePoint: destGeo ? destGeo.point : null,
     truthScore: forensic.truthScore,
     riskTier: forensic.riskTier,
     subScores: forensic.subScores,
+    scoreCompleteness: forensic.scoreCompleteness,
     commute,
     telemetry,
     flags: forensic.flags,
     societyHistory,
+    localityAdvisory: societyHistory ? null : localityAdvisory,
     monthlyCost: forensic.monthlyCost,
     verdictSummary: forensic.verdictSummary,
   };

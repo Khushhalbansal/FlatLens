@@ -60,6 +60,8 @@ interface SingleAuditViewProps {
     deposit?: number;
     claimedMetroMinutes?: number;
     listingText?: string;
+    overrideLat?: number;
+    overrideLng?: number;
   }) => Promise<void>;
   onQueueToBulk: (line: string, workplace: string) => void;
   onNavigateTab: (tab: "vault" | "bulk" | "lease") => void;
@@ -117,6 +119,7 @@ export default function SingleAuditView({
   const [extraText, setExtraText] = useState("");
 
   const [showFloodOverlay, setShowFloodOverlay] = useState(false);
+  const [refinePinMode, setRefinePinMode] = useState(false);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [photos, setPhotos] = useState<PhotoForensicReport[]>([]);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -426,10 +429,28 @@ export default function SingleAuditView({
                 <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
                   {report.propertyTitle}
                 </h1>
-                <p className="text-sm text-slate-600 flex items-center gap-1.5">
+                <p className="text-sm text-slate-600 flex flex-wrap items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   <span>
-                    {report.locality} · {report.bhkLabel} · {report.city}
+                    {report.locality} · {report.bhkLabel}
+                    {report.areaSqFt ? ` (${report.areaSqFt} sq.ft.)` : ""} · {report.city}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-mono-num text-[10px] border ${
+                      report.locationConfidence === "EXACT_BUILDING_GPS"
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                        : report.locationConfidence === "STREET_LANDMARK_MATCH"
+                        ? "bg-sky-50 border-sky-200 text-sky-700"
+                        : "bg-amber-50 border-amber-200 text-amber-700"
+                    }`}
+                  >
+                    {report.locationConfidence === "EXACT_BUILDING_GPS"
+                      ? "PIN: BUILDING GPS"
+                      : report.locationConfidence === "STREET_LANDMARK_MATCH"
+                      ? "PIN: STREET MATCH"
+                      : report.locationConfidence === "WEB_SEARCH_REFINED"
+                      ? "PIN: WEB REFINED"
+                      : "PIN: AREA APPROX"}
                   </span>
                 </p>
               </div>
@@ -502,7 +523,9 @@ export default function SingleAuditView({
               <div>
                 <span className="text-slate-500">Commute Honesty: </span>
                 <span className="font-mono-num font-semibold text-slate-900">
-                  {report.subScores.commuteHonesty}/100
+                  {report.subScores.commuteHonesty !== null
+                    ? `${report.subScores.commuteHonesty}/100`
+                    : "Unrated"}
                 </span>
               </div>
               <div>
@@ -514,16 +537,26 @@ export default function SingleAuditView({
               <div>
                 <span className="text-slate-500">Price Clarity: </span>
                 <span className="font-mono-num font-semibold text-slate-900">
-                  {report.subScores.priceTransparency}/100
+                  {report.subScores.priceTransparency !== null
+                    ? `${report.subScores.priceTransparency}/100`
+                    : "Unrated"}
                 </span>
               </div>
               <div>
                 <span className="text-slate-500">Society Health: </span>
                 <span className="font-mono-num font-semibold text-slate-900">
-                  {report.subScores.societyHealth}/100
+                  {report.subScores.societyHealth !== null
+                    ? `${report.subScores.societyHealth}/100`
+                    : "0 Reports"}
                 </span>
               </div>
             </div>
+            {report.scoreCompleteness && report.scoreCompleteness.verifiedDimensions < 4 && (
+              <div className="px-6 py-2 bg-amber-50/60 border-b border-amber-100 text-[11px] font-mono-num text-amber-800">
+                Score completeness: {report.scoreCompleteness.verifiedDimensions}/4 verified signals · Missing:{" "}
+                {report.scoreCompleteness.unratedDimensions.join(", ")}
+              </div>
+            )}
 
             {/* Section A: Commute Reality Check */}
             <div className="p-6 border-b border-slate-200">
@@ -543,23 +576,30 @@ export default function SingleAuditView({
                 <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between">
                   <span className="text-xs text-slate-600">Listing / Ad Claim</span>
                   <span
-                    className={`font-mono-num text-sm font-semibold ${report.commute.claimedMinutes
-                      ? "text-rose-600 line-through"
-                      : "text-slate-500"
-                      }`}
+                    className={`font-mono-num text-sm font-semibold ${
+                      report.commute.claimedMinutes ? "text-rose-600 line-through" : "text-slate-500"
+                    }`}
                   >
                     {report.commute.claimedText}
                   </span>
                 </div>
                 <div className="p-3.5 rounded-lg border border-slate-900 bg-white flex items-center justify-between">
                   <span className="text-xs font-medium text-slate-900">
-                    Actual 9 AM Peak ({report.commute.distanceKm} km)
+                    {report.commute.hasWorkplace
+                      ? `Actual 9 AM Peak (${report.commute.distanceKm} km)`
+                      : "Daily Workplace Commute"}
                   </span>
                   <span className="font-mono-num text-sm font-bold text-slate-900">
-                    {report.commute.peakMinutes} min{" "}
-                    <span className="text-xs font-normal text-slate-500">
-                      (off-peak {report.commute.offPeakMinutes}m)
-                    </span>
+                    {report.commute.hasWorkplace ? (
+                      <>
+                        {report.commute.peakMinutes} min{" "}
+                        <span className="text-xs font-normal text-slate-500">
+                          (off-peak {report.commute.offPeakMinutes}m)
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-xs font-normal text-slate-500">Enter workplace</span>
+                    )}
                   </span>
                 </div>
               </div>
@@ -909,18 +949,27 @@ export default function SingleAuditView({
                   )}
                 </div>
               ) : (
-                <div className="p-4 rounded-lg border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-xs text-slate-600">
-                    No prior tenant reports logged for this exact building yet. Lived here before?
-                    Add an anonymous mold/deposit check to warn future renters.
+                <div className="space-y-2.5">
+                  <div className="p-4 rounded-lg border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs text-slate-600">
+                      <strong>Unrated Building (0 verified tenant reports):</strong> No prior reports exist for this exact complex. We do not assign another building’s mold or deposit issues here.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab("vault")}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium shrink-0"
+                    >
+                      Log First Report
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateTab("vault")}
-                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium shrink-0"
-                  >
-                    Log First Report
-                  </button>
+                  {report.localityAdvisory && (
+                    <div className="p-3 rounded-lg border border-sky-200 bg-sky-50/70 text-xs text-sky-900">
+                      <span className="font-mono-num text-[10px] uppercase font-semibold mr-2">
+                        [AREA CONTEXT · NOT BUILDING-SPECIFIC]
+                      </span>
+                      {report.localityAdvisory.note}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -966,26 +1015,57 @@ export default function SingleAuditView({
               </p>
             </div>
             {report && (
-              <button
-                type="button"
-                onClick={() => setShowFloodOverlay((v) => !v)}
-                className={`px-2.5 py-1 rounded border font-mono-num text-[11px] transition-colors ${showFloodOverlay
-                  ? "bg-slate-900 text-white border-slate-900"
-                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setRefinePinMode((v) => !v)}
+                  className={`px-2.5 py-1 rounded border font-mono-num text-[11px] transition-colors ${
+                    refinePinMode
+                      ? "bg-emerald-600 text-white border-emerald-600"
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
                   }`}
-              >
-                Flood Basin: {showFloodOverlay ? "ON" : "OFF"}
-              </button>
+                >
+                  {refinePinMode ? "Click Map to Snap Pin…" : "Adjust Pin"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowFloodOverlay((v) => !v)}
+                  className={`px-2.5 py-1 rounded border font-mono-num text-[11px] transition-colors ${
+                    showFloodOverlay
+                      ? "bg-slate-900 text-white border-slate-900"
+                      : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  Flood: {showFloodOverlay ? "ON" : "OFF"}
+                </button>
+              </div>
             )}
           </div>
           <NeighborhoodMap
             report={report}
             cityCenter={CITY_MAP_CENTERS[city]}
             showFloodOverlay={showFloodOverlay}
+            allowPinClick={refinePinMode}
+            onRelocatePin={async (lat, lng) => {
+              setRefinePinMode(false);
+              await onRunAudit({
+                listingInput: listingInput.trim() || report?.originalUrl || report?.propertyTitle || city,
+                workplace,
+                city,
+                advertisedRent: rentStr ? Number(rentStr) : report?.monthlyCost.advertisedRent || undefined,
+                maintenance: maintIncluded ? 0 : maintStr ? Number(maintStr) : undefined,
+                maintenanceIncluded: maintIncluded || report?.monthlyCost.maintenanceStatus === "included",
+                deposit: depStr ? Number(depStr) : report?.monthlyCost.depositAmount || undefined,
+                overrideLat: lat,
+                overrideLng: lng,
+              });
+            }}
           />
           <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
             <span className="truncate">
-              {report
+              {refinePinMode
+                ? "Click the exact building/road on the map above to re-sync stations, walk times & flood data."
+                : report
                 ? report.telemetry.floodReason
                 : `Centered on ${CITY_MAP_CENTERS[city].label}. Audit any listing to auto-pin nearby stations & amenities.`}
             </span>
@@ -1000,16 +1080,20 @@ export default function SingleAuditView({
                   <span>Verify Pin in Google Maps</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
-                <span className="text-slate-300">|</span>
-                <a
-                  href={`https://www.google.com/maps/dir/?api=1&origin=${report.propertyPoint.lat},${report.propertyPoint.lng}&destination=${report.workplacePoint.lat},${report.workplacePoint.lng}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-mono-num text-[11px] font-medium text-slate-700 hover:underline"
-                >
-                  <span>Route</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
+                {report.workplacePoint && (
+                  <>
+                    <span className="text-slate-300">|</span>
+                    <a
+                      href={`https://www.google.com/maps/dir/?api=1&origin=${report.propertyPoint.lat},${report.propertyPoint.lng}&destination=${report.workplacePoint.lat},${report.workplacePoint.lng}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-mono-num text-[11px] font-medium text-slate-700 hover:underline"
+                    >
+                      <span>Route</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -1019,76 +1103,123 @@ export default function SingleAuditView({
         {report && (
           <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="font-semibold text-sm text-slate-900">True Monthly Cost</h2>
-              <span className="font-mono-num text-[11px] font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
-                +{report.monthlyCost.hiddenInflationPct}% ABOVE AD
-              </span>
+              <div>
+                <h2 className="font-semibold text-sm text-slate-900">Verified Monthly Budget</h2>
+                {report.monthlyCost.rentPerSqFt !== null && (
+                  <div className="font-mono-num text-[11px] text-slate-500">
+                    ₹{report.monthlyCost.rentPerSqFt}/sq.ft. ({report.monthlyCost.areaSqFt} sq.ft.)
+                  </div>
+                )}
+              </div>
+              {report.monthlyCost.hiddenInflationPct > 0 ? (
+                <span className="font-mono-num text-[11px] font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                  +{report.monthlyCost.hiddenInflationPct}% ABOVE AD
+                </span>
+              ) : (
+                <span className="font-mono-num text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                  ZERO FAKE DEFAULTS
+                </span>
+              )}
             </div>
             <div className="divide-y divide-slate-100 px-5 text-sm">
               <div className="py-2.5 flex items-center justify-between">
                 <span className="text-slate-600">Advertised Base Rent</span>
-                <span className="font-mono-num font-medium text-slate-900">
-                  ₹{report.monthlyCost.advertisedRent.toLocaleString("en-IN")}
-                </span>
+                {report.monthlyCost.rentStatus === "NOT_PROVIDED" ? (
+                  <span className="font-mono-num text-xs text-amber-700">Not stated (enter above)</span>
+                ) : (
+                  <span className="font-mono-num font-medium text-slate-900">
+                    ₹{report.monthlyCost.advertisedRent.toLocaleString("en-IN")}
+                  </span>
+                )}
               </div>
               <div className="py-2.5 flex items-center justify-between">
                 <span className="text-slate-600">
                   Society Maintenance{" "}
                   {report.monthlyCost.maintenanceStatus === "included"
                     ? "(Included)"
-                    : report.monthlyCost.maintenanceStatus === "estimated_hidden"
-                      ? "(Est. Hidden)"
-                      : ""}
+                    : report.monthlyCost.maintenanceStatus === "explicit"
+                    ? "(Stated)"
+                    : "(Unstated)"}
                 </span>
                 {report.monthlyCost.maintenanceStatus === "included" ? (
                   <span className="font-mono-num font-medium text-emerald-700">
                     Included (₹0)
                   </span>
-                ) : (
+                ) : report.monthlyCost.hiddenMaintenance > 0 ? (
                   <span className="font-mono-num font-medium text-rose-600">
                     + ₹{report.monthlyCost.hiddenMaintenance.toLocaleString("en-IN")}
+                  </span>
+                ) : (
+                  <span className="font-mono-num text-xs text-slate-500">
+                    Not stated
+                    {report.monthlyCost.estimatedExtraMaintenanceHint > 0
+                      ? ` (~₹${report.monthlyCost.estimatedExtraMaintenanceHint.toLocaleString("en-IN")} if extra)`
+                      : ""}
                   </span>
                 )}
               </div>
               <div className="py-2.5 flex items-center justify-between">
                 <span className="text-slate-600">Amortized Brokerage (/11 mo)</span>
-                <span className="font-mono-num font-medium text-slate-900">
-                  ₹{report.monthlyCost.amortizedBrokerage.toLocaleString("en-IN")}
-                </span>
+                {report.monthlyCost.brokerageStatus === "NOT_PROVIDED" ? (
+                  <span className="font-mono-num text-xs text-slate-500">Not stated</span>
+                ) : (
+                  <span className="font-mono-num font-medium text-slate-900">
+                    ₹{report.monthlyCost.amortizedBrokerage.toLocaleString("en-IN")}
+                  </span>
+                )}
               </div>
               <div className="py-2.5 flex items-center justify-between">
                 <span className="text-slate-600">Peak Commute Cost (22d/mo)</span>
-                <span className="font-mono-num font-medium text-slate-900">
-                  ₹{report.monthlyCost.peakCommuteMonthly.toLocaleString("en-IN")}
-                </span>
+                {report.monthlyCost.commuteStatus === "NOT_PROVIDED" ? (
+                  <span className="font-mono-num text-xs text-slate-500">No workplace entered</span>
+                ) : (
+                  <span className="font-mono-num font-medium text-slate-900">
+                    ₹{report.monthlyCost.peakCommuteMonthly.toLocaleString("en-IN")}
+                  </span>
+                )}
               </div>
               <div className="py-2.5 flex items-center justify-between">
-                <span className="text-slate-600">Water Tanker Surcharge (Avg)</span>
-                <span className="font-mono-num font-medium text-slate-900">
-                  ₹{report.monthlyCost.waterTankerMonthlyAvg.toLocaleString("en-IN")}
-                </span>
+                <span className="text-slate-600">Building Tanker History</span>
+                {report.monthlyCost.tankerStatus === "NOT_PROVIDED" ? (
+                  <span className="font-mono-num text-xs text-slate-500">₹0 (no tanker logs)</span>
+                ) : (
+                  <span className="font-mono-num font-medium text-rose-600">
+                    + ₹{report.monthlyCost.waterTankerMonthlyAvg.toLocaleString("en-IN")}
+                  </span>
+                )}
               </div>
               <div className="py-2.5 flex items-center justify-between">
                 <span className="text-slate-600">
-                  Deposit Opportunity Cost (₹
-                  {(report.monthlyCost.depositAmount / 100000).toFixed(1)}L @ 7%)
+                  {report.monthlyCost.depositStatus === "NOT_PROVIDED"
+                    ? "Deposit Opportunity Cost"
+                    : `Deposit Opportunity Cost (₹${(
+                        report.monthlyCost.depositAmount / 100000
+                      ).toFixed(1)}L @ 7%)`}
                 </span>
-                <span className="font-mono-num font-medium text-slate-900">
-                  ₹{report.monthlyCost.depositOpportunityCost.toLocaleString("en-IN")}
-                </span>
+                {report.monthlyCost.depositStatus === "NOT_PROVIDED" ? (
+                  <span className="font-mono-num text-xs text-slate-500">Deposit not stated</span>
+                ) : (
+                  <span className="font-mono-num font-medium text-slate-900">
+                    ₹{report.monthlyCost.depositOpportunityCost.toLocaleString("en-IN")}
+                  </span>
+                )}
               </div>
             </div>
             <div className="p-5 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
               <div>
                 <div className="font-mono-num text-[10px] text-slate-500 uppercase">
-                  TOTAL TRUE MONTHLY COST
+                  TOTAL VERIFIED MONTHLY OUTLAY
                 </div>
                 <div className="text-xs text-slate-500">
-                  vs. ₹{report.monthlyCost.advertisedRent.toLocaleString("en-IN")} advertised
+                  {report.monthlyCost.advertisedRent > 0
+                    ? `Commit: ₹${report.monthlyCost.verifiedMonthlyCommit.toLocaleString("en-IN")} vs. ₹${report.monthlyCost.advertisedRent.toLocaleString("en-IN")} ad`
+                    : "Enter rent/deposit above for full ₹ sum"}
                 </div>
               </div>
               <div className="font-mono-num text-xl font-bold text-slate-900">
-                ₹{report.monthlyCost.totalTrueMonthly.toLocaleString("en-IN")} / mo
+                {report.monthlyCost.totalTrueMonthly > 0
+                  ? `₹${report.monthlyCost.totalTrueMonthly.toLocaleString("en-IN")} / mo`
+                  : "—"}
               </div>
             </div>
           </section>

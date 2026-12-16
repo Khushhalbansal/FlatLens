@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json()) as BulkRequestBody;
     const city: CityName = body.city || "Bengaluru";
-    const workplace = (body.workplace || city).trim();
+    const workplace = (body.workplace || "").trim();
 
     let inputs: AuditInput[] = [];
     if (Array.isArray(body.items) && body.items.length > 0) {

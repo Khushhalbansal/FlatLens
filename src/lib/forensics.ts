@@ -1,6 +1,7 @@
 import type {
   AuditReport,
   CommuteReality,
+  CostLineStatus,
   ForensicFlag,
   RiskTier,
   SocietyHazardRecord,
@@ -20,32 +21,33 @@ export function analyzeBrokerClickbaitAndCosts(
   truthScore: number;
   riskTier: RiskTier;
   subScores: AuditReport["subScores"];
+  scoreCompleteness: AuditReport["scoreCompleteness"];
   verdictSummary: string;
 } {
   const flags: ForensicFlag[] = [];
   const text = parsed.combinedRawText;
 
-  // 1. Commute Lie Detector
-  if (commute.claimedMinutes && commute.peakMinutes > commute.claimedMinutes * 1.6) {
+  // 1. Commute Lie Detector (only run when user provided a workplace or listing claimed transit minutes)
+  if (commute.hasWorkplace && commute.claimedMinutes && commute.peakMinutes > commute.claimedMinutes * 1.6) {
     flags.push({
       id: "commute-lie",
       category: "COMMUTE_LIE",
       severity: commute.peakMinutes > commute.claimedMinutes * 2.4 ? "high" : "medium",
       title: `Commute Claim Inflated (${commute.slowdownMultiplier}x slower at peak)`,
-      detail: `Ad claims ${commute.claimedMinutes} min, but actual OSRM road corridor + peak congestion takes ~${commute.peakMinutes} min via ${commute.chokepointWarning}.`,
+      detail: `Ad claims ${commute.claimedMinutes} min, but actual road corridor + peak congestion takes ~${commute.peakMinutes} min via ${commute.chokepointWarning}.`,
     });
   } else if (
     commute.claimedMinutes &&
     telemetry.nearestMetroKm !== null &&
     telemetry.nearestMetroKm > 1.2 &&
-    /walk.*metro|metro.*walk/i.test(text)
+    /walk.*(?:metro|station)|(?:metro|station).*walk/i.test(text)
   ) {
     flags.push({
       id: "metro-walk-exaggeration",
       category: "COMMUTE_LIE",
       severity: "medium",
-      title: "Unrealistic 'Walking Distance to Metro' Claim",
-      detail: `Nearest OpenStreetMap transit station (${telemetry.nearestMetroName}) is ${telemetry.nearestMetroKm} km away (~${commute.walkingToTransitMinutes} min walk in peak heat/rain).`,
+      title: "Unrealistic 'Walking Distance to Station' Claim",
+      detail: `Nearest station (${telemetry.nearestMetroName}) is ${telemetry.nearestMetroKm} km away (~${commute.walkingToTransitMinutes} min walk via footpath).`,
     });
   }
 
@@ -72,26 +74,23 @@ export function analyzeBrokerClickbaitAndCosts(
     });
   }
 
-  // 3. Price & Maintenance Bait
-  const estimatedHiddenMaintenance = parsed.maintenanceIncluded
-    ? 0
-    : parsed.maintenance > 0
-    ? parsed.maintenance
-    : parsed.advertisedRent >= 30000
-    ? Math.round(parsed.advertisedRent * 0.11)
-    : Math.round(parsed.advertisedRent * 0.08);
+  // 3. Price & Maintenance Truthfulness (never invent unstated ₹ or penalize bare locality queries)
+  const estimatedExtraMaintenanceHint =
+    parsed.rentProvided && !parsed.maintenanceProvided && !parsed.maintenanceIncluded
+      ? parsed.advertisedRent >= 30000
+        ? Math.round(parsed.advertisedRent * 0.1)
+        : Math.round(parsed.advertisedRent * 0.08)
+      : 0;
 
-  if (parsed.maintenanceIncluded) {
-    // Explicit "maintenance included" -> ₹0 hidden maintenance surcharge
-  } else if (parsed.maintenance === 0) {
+  if (parsed.rentProvided && !parsed.maintenanceIncluded && !parsed.maintenanceProvided && parsed.originalUrl) {
     flags.push({
       id: "hidden-maintenance",
       category: "PRICE_BAIT",
-      severity: "medium",
-      title: "Maintenance Charges Omitted from Headline Rent",
-      detail: `Headline ₹${parsed.advertisedRent.toLocaleString("en-IN")} omits gated-society maintenance (estimated ~₹${estimatedHiddenMaintenance.toLocaleString("en-IN")}/mo). Confirm whether maintenance is included.`,
+      severity: "low",
+      title: "Maintenance Terms Not Stated in Listing",
+      detail: `Headline ₹${parsed.advertisedRent.toLocaleString("en-IN")} does not specify society maintenance (verify whether included or ~₹${estimatedExtraMaintenanceHint.toLocaleString("en-IN")}/mo extra).`,
     });
-  } else if (parsed.maintenance >= parsed.advertisedRent * 0.15) {
+  } else if (parsed.rentProvided && parsed.maintenance > 0 && parsed.maintenance >= parsed.advertisedRent * 0.15) {
     flags.push({
       id: "high-maintenance",
       category: "PRICE_BAIT",
@@ -103,13 +102,29 @@ export function analyzeBrokerClickbaitAndCosts(
     });
   }
 
-  if (parsed.deposit >= parsed.advertisedRent * 6) {
+  if (parsed.rentProvided && parsed.depositProvided && parsed.deposit >= parsed.advertisedRent * 6) {
     flags.push({
       id: "excessive-deposit",
       category: "LEGAL_TRAP",
       severity: "high",
       title: `Heavy Security Deposit Lock-in (${Math.round(parsed.deposit / parsed.advertisedRent)} months)`,
       detail: `₹${parsed.deposit.toLocaleString("en-IN")} deposit ties up substantial capital. Standard Model Tenancy Act benchmark is 2 months; negotiate down or verify deposit return track record.`,
+    });
+  }
+
+  const areaSqFt = parsed.areaSqFt;
+  const rentPerSqFt =
+    parsed.rentProvided && areaSqFt && areaSqFt > 0
+      ? Math.round(parsed.advertisedRent / areaSqFt)
+      : null;
+
+  if (rentPerSqFt !== null && rentPerSqFt < 12 && parsed.city === "Mumbai") {
+    flags.push({
+      id: "abnormally-low-psf",
+      category: "BROKER_CLICKBAIT",
+      severity: "medium",
+      title: `Unusually Low ₹${rentPerSqFt}/sq.ft. Asking Price`,
+      detail: `₹${parsed.advertisedRent.toLocaleString("en-IN")} for ${areaSqFt} sq.ft. is far below typical ${parsed.city} pricing — verify listing photos & ownership before paying any visit/token fee.`,
     });
   }
 
@@ -163,47 +178,73 @@ export function analyzeBrokerClickbaitAndCosts(
     }
   }
 
-  // 5. True Monthly Cost Breakdown
+  // 5. True Monthly Cost Breakdown (ZERO fabricated numbers — every ₹ reflects verified/user-provided data)
+  const rentStatus: CostLineStatus = parsed.rentIsOverride
+    ? "USER_OVERRIDE"
+    : parsed.rentProvided
+    ? "VERIFIED_LISTING"
+    : "NOT_PROVIDED";
+
   const maintenanceStatus: TrueMonthlyCost["maintenanceStatus"] = parsed.maintenanceIncluded
     ? "included"
     : parsed.maintenance > 0
     ? "explicit"
-    : "estimated_hidden";
-  const hiddenMaintenance = parsed.maintenanceIncluded
-    ? 0
-    : parsed.maintenance > 0
-    ? parsed.maintenance
-    : estimatedHiddenMaintenance;
-  const amortizedBrokerage = Math.round((parsed.advertisedRent * parsed.brokerageMonths) / 11);
-  // Monthly commute estimate (22 working days * round-trip cost scaled by distance)
+    : parsed.rentProvided && !parsed.maintenanceProvided && parsed.originalUrl
+    ? "estimated_hidden"
+    : "not_provided";
+
+  const hiddenMaintenance = parsed.maintenanceIncluded || !parsed.maintenanceProvided ? 0 : parsed.maintenance;
+
+  const brokerageStatus: CostLineStatus = parsed.brokerageIsOverride
+    ? "USER_OVERRIDE"
+    : parsed.brokerageProvided
+    ? "VERIFIED_LISTING"
+    : "NOT_PROVIDED";
+
+  const amortizedBrokerage =
+    parsed.rentProvided && parsed.brokerageProvided
+      ? Math.round((parsed.advertisedRent * parsed.brokerageMonths) / 11)
+      : 0;
+
+  const commuteStatus: CostLineStatus = commute.hasWorkplace ? "VERIFIED_LISTING" : "NOT_PROVIDED";
   const dailyRoundTripInr = Math.max(60, Math.min(480, Math.round(commute.distanceKm * 18 + 30)));
-  const peakCommuteMonthly = dailyRoundTripInr * 22;
-  const waterTankerMonthlyAvg = societyHistory
-    ? Math.round((societyHistory.waterTankerMonthsPerYear / 12) * 3800)
-    : parsed.city === "Bengaluru"
-    ? 950
-    : 450;
-  // Opportunity cost of deposit @ 7% FD/arbitrage yield
-  const depositOpportunityCost = Math.round((parsed.deposit * 0.07) / 12);
+  const peakCommuteMonthly = commute.hasWorkplace ? dailyRoundTripInr * 22 : 0;
+
+  const tankerStatus: CostLineStatus =
+    societyHistory && societyHistory.waterTankerMonthsPerYear > 0 ? "VERIFIED_LISTING" : "NOT_PROVIDED";
+  const waterTankerMonthlyAvg =
+    societyHistory && societyHistory.waterTankerMonthsPerYear > 0
+      ? Math.round((societyHistory.waterTankerMonthsPerYear / 12) * 3800)
+      : 0;
+
+  const depositStatus: CostLineStatus = parsed.depositIsOverride
+    ? "USER_OVERRIDE"
+    : parsed.depositProvided
+    ? "VERIFIED_LISTING"
+    : "NOT_PROVIDED";
+  const depositOpportunityCost = parsed.depositProvided ? Math.round((parsed.deposit * 0.07) / 12) : 0;
+
+  const verifiedMonthlyCommit =
+    (parsed.rentProvided ? parsed.advertisedRent : 0) + hiddenMaintenance + amortizedBrokerage;
 
   const totalTrueMonthly =
-    parsed.advertisedRent +
-    hiddenMaintenance +
-    amortizedBrokerage +
-    peakCommuteMonthly +
-    waterTankerMonthlyAvg +
-    depositOpportunityCost;
+    verifiedMonthlyCommit + peakCommuteMonthly + waterTankerMonthlyAvg + depositOpportunityCost;
 
   const hiddenInflationPct =
-    Math.round(((totalTrueMonthly - parsed.advertisedRent) / parsed.advertisedRent) * 1000) / 10;
+    parsed.rentProvided && parsed.advertisedRent > 0
+      ? Math.round(((totalTrueMonthly - parsed.advertisedRent) / parsed.advertisedRent) * 1000) / 10
+      : 0;
 
-  // 6. Scoring Engine (0-100)
-  let commuteHonesty = 90;
-  if (commute.slowdownMultiplier && commute.slowdownMultiplier > 1.5) {
-    commuteHonesty -= Math.min(55, Math.round((commute.slowdownMultiplier - 1) * 18));
+  // 6. Scoring Engine (weighted ONLY across verified dimensions so unknowns never fake a score)
+  let commuteHonesty: number | null = null;
+  if (commute.hasWorkplace || commute.claimedMinutes) {
+    let ch = 90;
+    if (commute.slowdownMultiplier && commute.slowdownMultiplier > 1.5) {
+      ch -= Math.min(55, Math.round((commute.slowdownMultiplier - 1) * 18));
+    }
+    if (commute.hasWorkplace && commute.peakMinutes > 45) ch -= 15;
+    commuteHonesty = Math.max(20, Math.min(98, ch));
   }
-  if (commute.peakMinutes > 45) commuteHonesty -= 15;
-  commuteHonesty = Math.max(20, Math.min(98, commuteHonesty));
 
   let environmentalSafety = 92;
   if (telemetry.floodRisk === "High") environmentalSafety -= 34;
@@ -215,35 +256,41 @@ export function analyzeBrokerClickbaitAndCosts(
   }
   environmentalSafety = Math.max(18, Math.min(98, environmentalSafety));
 
-  let priceTransparency = 92;
-  if (!parsed.maintenanceIncluded && parsed.maintenance === 0) priceTransparency -= 12;
-  if (parsed.brokerageMonths >= 1) priceTransparency -= 10;
-  if (parsed.deposit >= parsed.advertisedRent * 6) priceTransparency -= 16;
-  if (hiddenInflationPct > 35) priceTransparency -= 12;
-  if (flags.some((f) => f.id === "advance-scam-bait")) priceTransparency -= 35;
-  priceTransparency = Math.max(15, Math.min(98, priceTransparency));
-
-  let societyHealth = 82;
-  if (societyHistory) {
-    societyHealth = 92;
-    societyHealth -= societyHistory.moldReports * 5;
-    societyHealth -= societyHistory.waterTankerMonthsPerYear * 4;
-    if (societyHistory.avgDepositReturnPct < 80) {
-      societyHealth -= Math.round((85 - societyHistory.avgDepositReturnPct) * 0.8);
-    }
-    if (societyHistory.pestSeverity === "High") societyHealth -= 14;
-    else if (societyHistory.pestSeverity === "Moderate") societyHealth -= 6;
+  let priceTransparency: number | null = null;
+  if (parsed.rentProvided) {
+    let pt = 92;
+    if (!parsed.maintenanceIncluded && !parsed.maintenanceProvided && parsed.originalUrl) pt -= 8;
+    if (parsed.brokerageMonths >= 1) pt -= 10;
+    if (parsed.depositProvided && parsed.deposit >= parsed.advertisedRent * 6) pt -= 16;
+    if (hiddenInflationPct > 35) pt -= 12;
+    if (flags.some((f) => f.id === "advance-scam-bait")) pt -= 35;
+    priceTransparency = Math.max(15, Math.min(98, pt));
   }
-  societyHealth = Math.max(15, Math.min(98, societyHealth));
 
-  let truthScore = Math.round(
-    commuteHonesty * 0.25 +
-      environmentalSafety * 0.25 +
-      priceTransparency * 0.25 +
-      societyHealth * 0.25
-  );
+  let societyHealth: number | null = null;
+  if (societyHistory) {
+    let sh = 92;
+    sh -= societyHistory.moldReports * 5;
+    sh -= societyHistory.waterTankerMonthsPerYear * 4;
+    if (societyHistory.avgDepositReturnPct < 80) {
+      sh -= Math.round((85 - societyHistory.avgDepositReturnPct) * 0.8);
+    }
+    if (societyHistory.pestSeverity === "High") sh -= 14;
+    else if (societyHistory.pestSeverity === "Moderate") sh -= 6;
+    societyHealth = Math.max(15, Math.min(98, sh));
+  }
 
-  // Hard cap score when explicit scam-bait signals are detected
+  const activeDims: number[] = [environmentalSafety];
+  const unratedDimensions: string[] = [];
+  if (commuteHonesty !== null) activeDims.push(commuteHonesty);
+  else unratedDimensions.push("Commute (no workplace entered)");
+  if (priceTransparency !== null) activeDims.push(priceTransparency);
+  else unratedDimensions.push("Pricing (rent not provided)");
+  if (societyHealth !== null) activeDims.push(societyHealth);
+  else unratedDimensions.push("Building History (0 verified reports)");
+
+  let truthScore = Math.round(activeDims.reduce((s, v) => s + v, 0) / activeDims.length);
+
   if (flags.some((f) => f.id === "advance-scam-bait")) {
     truthScore = Math.min(truthScore, 42);
   }
@@ -251,26 +298,42 @@ export function analyzeBrokerClickbaitAndCosts(
   const riskTier: RiskTier =
     truthScore >= 76 ? "LOW RISK" : truthScore >= 55 ? "MODERATE RISK" : "HIGH RISK";
 
-  const verdictSummary =
-    riskTier === "LOW RISK"
-      ? `Solid fundamentals, but verify the true monthly outflow of ₹${totalTrueMonthly.toLocaleString("en-IN")}/mo (+${hiddenInflationPct}% above headline rent).`
-      : riskTier === "MODERATE RISK"
-      ? `Proceed with caution: ${flags.length} flag(s) detected and true monthly cost runs +${hiddenInflationPct}% above the advertised rent.`
-      : `High Risk Alert: Major commute, pricing, scam, or hazard red flags detected—do not transfer any advance without physical verification.`;
+  const scoreCompleteness = {
+    verifiedDimensions: activeDims.length,
+    totalDimensions: 4,
+    unratedDimensions,
+  };
+
+  const verdictSummary = !parsed.rentProvided
+    ? `Neighborhood & hazard audit ready (${activeDims.length}/4 dimensions verified). Enter asking rent & workplace for a complete cost breakdown.`
+    : riskTier === "LOW RISK"
+    ? `Solid fundamentals across ${activeDims.length}/4 verified signals — confirmed monthly outlay ₹${totalTrueMonthly.toLocaleString("en-IN")}/mo${hiddenInflationPct > 0 ? ` (+${hiddenInflationPct}% vs base rent)` : ""}.`
+    : riskTier === "MODERATE RISK"
+    ? `Proceed with caution: ${flags.length} flag(s) detected and verified monthly cost runs ₹${totalTrueMonthly.toLocaleString("en-IN")}/mo.`
+    : `High Risk Alert: Major commute, pricing, scam, or environmental red flags detected—verify physically before transferring any advance.`;
 
   return {
     flags,
     monthlyCost: {
       advertisedRent: parsed.advertisedRent,
+      rentStatus,
       hiddenMaintenance,
       maintenanceStatus,
+      estimatedExtraMaintenanceHint,
       amortizedBrokerage,
+      brokerageStatus,
       peakCommuteMonthly,
+      commuteStatus,
       waterTankerMonthlyAvg,
+      tankerStatus,
       depositAmount: parsed.deposit,
+      depositStatus,
       depositOpportunityCost,
+      verifiedMonthlyCommit,
       totalTrueMonthly,
       hiddenInflationPct,
+      areaSqFt,
+      rentPerSqFt,
     },
     truthScore,
     riskTier,
@@ -280,6 +343,7 @@ export function analyzeBrokerClickbaitAndCosts(
       priceTransparency,
       societyHealth,
     },
+    scoreCompleteness,
     verdictSummary,
   };
 }

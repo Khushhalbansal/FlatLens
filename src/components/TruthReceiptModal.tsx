@@ -16,9 +16,15 @@ export default function TruthReceiptModal({ report, onClose }: TruthReceiptModal
     `FLATLENS TRUTH RECEIPT · ${report.city.toUpperCase()}`,
     `${report.propertyTitle} (${report.locality})`,
     `FlatTruth Score: ${report.truthScore}/100 [${report.riskTier}]`,
-    `Ad Rent: ₹${report.monthlyCost.advertisedRent.toLocaleString("en-IN")}/mo -> True Monthly Cost: ₹${report.monthlyCost.totalTrueMonthly.toLocaleString("en-IN")}/mo (+${report.monthlyCost.hiddenInflationPct}%)`,
+    `Ad Rent: ${
+      report.monthlyCost.advertisedRent > 0
+        ? `₹${report.monthlyCost.advertisedRent.toLocaleString("en-IN")}/mo -> Verified Cost: ₹${report.monthlyCost.totalTrueMonthly.toLocaleString("en-IN")}/mo (+${report.monthlyCost.hiddenInflationPct}%)`
+        : "Not stated in listing"
+    }`,
     `Commute Reality: ${
-      report.commute.claimedMinutes
+      !report.commute.hasWorkplace
+        ? report.commute.routeSummary
+        : report.commute.claimedMinutes
         ? `${report.commute.claimedMinutes}m claimed vs ${report.commute.peakMinutes}m actual 9 AM peak`
         : `${report.commute.peakMinutes}m actual 9 AM peak (${report.commute.distanceKm} km)`
     }`,

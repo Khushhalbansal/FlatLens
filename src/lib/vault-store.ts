@@ -340,6 +340,14 @@ export async function readVaultSocieties(): Promise<SocietyHazardRecord[]> {
   return readLocalVault();
 }
 
+const CITY_DEPOSIT_NORMS: Record<CityName, number> = {
+  Bengaluru: 5,
+  Mumbai: 3,
+  "Delhi NCR": 2,
+  Hyderabad: 2,
+  Pune: 2,
+};
+
 export async function findMatchingSociety(
   query: string,
   city: CityName
@@ -347,48 +355,57 @@ export async function findMatchingSociety(
   const list = await readVaultSocieties();
   const q = query.toLowerCase();
 
-  const exact = list.find(
-    (s) =>
-      s.city === city &&
-      (q.includes(s.societyName.toLowerCase()) ||
-        s.societyName
-          .toLowerCase()
-          .split(" ")
-          .filter((w) => w.length > 3)
-          .every((w) => q.includes(w)))
-  );
-  if (exact) return exact;
+  // Strict building-name match ONLY (never blame an unlisted flat for another society's mold/deposit history)
+  const exact = list.find((s) => {
+    if (s.city !== city) return false;
+    const socLower = s.societyName.toLowerCase().trim();
+    if (q.includes(socLower)) return true;
+    const tokens = socLower
+      .split(/\s+/)
+      .filter((w) => w.length > 3 && !/tower|apartments?|residency|heights|enclave|greens/i.test(w));
+    return tokens.length >= 2 && tokens.every((w) => q.includes(w));
+  });
+  return exact ?? null;
+}
 
-  const ignoredLocalityTokens = new Set([
-    "road",
-    "street",
-    "west",
-    "east",
-    "north",
-    "south",
-    "phase",
-    "sector",
-    "nagar",
-    "layout",
-    "colony",
-    "mumbai",
-    "delhi",
-    "bengaluru",
-    "hyderabad",
-    "pune",
-    "extension",
+export async function findLocalityAdvisory(
+  locality: string,
+  city: CityName
+): Promise<{ areaName: string; note: string; depositNormMonths: number } | null> {
+  const depositNormMonths = CITY_DEPOSIT_NORMS[city];
+  const list = await readVaultSocieties();
+  const q = locality.toLowerCase();
+  const ignoredTokens = new Set([
+    "road", "street", "west", "east", "north", "south", "phase", "sector", "nagar",
+    "layout", "colony", "mumbai", "delhi", "bengaluru", "hyderabad", "pune", "extension", "thane",
   ]);
-
-  const localityMatch = list.find(
+  const areaMatches = list.filter(
     (s) =>
       s.city === city &&
       s.locality
         .toLowerCase()
         .split(/[/,\s]+/)
-        .filter((w) => w.length > 4 && !ignoredLocalityTokens.has(w))
+        .filter((w) => w.length > 4 && !ignoredTokens.has(w))
         .some((w) => q.includes(w))
   );
-  return localityMatch ?? null;
+
+  if (areaMatches.length === 0) {
+    return {
+      areaName: locality || city,
+      note: `Typical ${city} security deposit benchmark is ${depositNormMonths} months; ask owner/society about municipal vs tanker water supply.`,
+      depositNormMonths,
+    };
+  }
+
+  const avgTanker =
+    Math.round(
+      (areaMatches.reduce((s, r) => s + r.waterTankerMonthsPerYear, 0) / areaMatches.length) * 10
+    ) / 10;
+  return {
+    areaName: areaMatches[0].locality,
+    note: `Area context from ${areaMatches.length} nearby benchmarked complex(es) (not building-specific): avg ${avgTanker} tanker mo/yr reported nearby; typical ${city} deposit is ~${depositNormMonths} months.`,
+    depositNormMonths,
+  };
 }
 
 export interface NewSocietyReportInput {

@@ -83,6 +83,7 @@ function extractMoneySignals(text: string): {
   brokerageMonths?: number;
   claimedMetroMinutes?: number;
   bhk?: string;
+  areaSqFt?: number;
 } {
   const bhkMatch = text.match(/\b([1-5]\s*(?:\.\d)?\s*bhk|1\s*rk|studio)\b/i);
   const bhk = bhkMatch ? bhkMatch[1].toUpperCase().replace(/\s+/g, " ") : undefined;
@@ -151,12 +152,19 @@ function extractMoneySignals(text: string): {
     if (kMatch) rent = parseIndianMoney(kMatch[1], "k");
   }
 
+  let areaSqFt: number | undefined;
+  const sqftMatch = text.match(/\b(\d{3,4})\s*(?:sq\.?\s*ft\.?|sqft|ftk|sft)\b/i);
+  if (sqftMatch) {
+    const val = Number.parseInt(sqftMatch[1], 10);
+    if (val >= 150 && val <= 15000) areaSqFt = val;
+  }
+
   let brokerageMonths: number | undefined;
-  if (/\b(no\s*brokerage|zero\s*brokerage|owner\s*listed|direct\s*owner)\b/i.test(text)) {
+  if (/\b(no\s*brokerage|zero\s*brokerage|owner\s*listed|direct\s*owner|zero\s*broker)\b/i.test(text)) {
     brokerageMonths = 0;
-  } else if (/\b(15\s*days?\s*brokerage|half\s*month)\b/i.test(text)) {
+  } else if (/\b(15\s*days?\s*brokerage|half\s*month(?:\s*brokerage)?|brokerage\s*\(?15\s*days\)?)\b/i.test(text)) {
     brokerageMonths = 0.5;
-  } else if (/\b(1\s*month\s*brokerage|brokerage\s*applicable)\b/i.test(text)) {
+  } else if (/\b(1\s*month\s*brokerage|30\s*days?\s*brokerage|brokerage\s*\(?30\s*days\)?|brokerage\s*applicable)\b/i.test(text)) {
     brokerageMonths = 1;
   }
 
@@ -176,6 +184,7 @@ function extractMoneySignals(text: string): {
     brokerageMonths,
     claimedMetroMinutes,
     bhk,
+    areaSqFt,
   };
 }
 
@@ -325,7 +334,7 @@ function extractEmbeddedPortalMeta(html: string, hostname: string): SafeListingM
   }
 
   const isCorpNoise = (val?: string) =>
-    Boolean(val && /magicbricks|times centre|film city|realty services|nobroker\.in|99acres/i.test(val));
+    Boolean(val && /magicbricks|times centre|film city|realty services|nobroker\.in|99acres|housing\.com|info edge/i.test(val));
 
   const grabJsonStr = (key: string) => {
     const m = html.match(new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]{2,140})"`, "i"));
@@ -337,10 +346,22 @@ function extractEmbeddedPortalMeta(html: string, hostname: string): SafeListingM
     return m ? Number.parseInt(m[1], 10) : undefined;
   };
 
-  const street = grabJsonStr("street") || grabJsonStr("streetAddress");
-  const society = grabJsonStr("society") || grabJsonStr("buildingName");
-  const locality = grabJsonStr("locality") || grabJsonStr("subLocality");
-  const ownerDesc = grabJsonStr("description") || grabJsonStr("propertyDesc");
+  // Also check Housing.com "coords":[lat,lng] & 99acres/Housing locality keys
+  if (!exactCoords) {
+    const coordsArr = html.match(/"coords"\s*:\s*\[\s*"?(\d{1,2}\.\d{3,})"?\s*,\s*"?(\d{1,2}\.\d{3,})"?\s*\]/i);
+    if (coordsArr) {
+      const lat = Number.parseFloat(coordsArr[1]);
+      const lng = Number.parseFloat(coordsArr[2]);
+      if (lat >= 6 && lat <= 38 && lng >= 68 && lng <= 98) {
+        exactCoords = { lat, lng };
+      }
+    }
+  }
+
+  const street = grabJsonStr("street") || grabJsonStr("streetAddress") || grabJsonStr("formattedAddress");
+  const society = grabJsonStr("society") || grabJsonStr("buildingName") || grabJsonStr("SOCIETY_NAME") || grabJsonStr("projectName");
+  const locality = grabJsonStr("locality") || grabJsonStr("subLocality") || grabJsonStr("LOCALITY_NAME") || grabJsonStr("localityName");
+  const ownerDesc = grabJsonStr("description") || grabJsonStr("propertyDesc") || grabJsonStr("PROPERTY_DESC");
 
   const maintBoolMatch = html.match(/"maintenance"\s*:\s*(true|false)/i);
   const structuredMaintFlag =
@@ -360,9 +381,9 @@ function extractEmbeddedPortalMeta(html: string, hostname: string): SafeListingM
     ogDescription: [descMatch?.[1]?.trim(), ownerDesc].filter(Boolean).join(" ").trim(),
     exactCoords: suppressRoughGeo ? undefined : exactCoords,
     structuredLocation,
-    structuredRent: grabJsonNum("rent"),
-    structuredDeposit: grabJsonNum("deposit"),
-    structuredMaint: grabJsonNum("maintenanceAmount"),
+    structuredRent: grabJsonNum("rent") ?? grabJsonNum("PRICE") ?? grabJsonNum("displayPrice"),
+    structuredDeposit: grabJsonNum("deposit") ?? grabJsonNum("securityDeposit") ?? grabJsonNum("DEPOSIT"),
+    structuredMaint: grabJsonNum("maintenanceAmount") ?? grabJsonNum("maintenanceCharges"),
     structuredMaintFlag,
   };
 }
@@ -451,23 +472,25 @@ export interface ParsedListing {
   propertyTitle: string;
   localityQuery: string;
   exactCoords?: { lat: number; lng: number };
+  isUserOverridePin: boolean;
   bhkLabel: string;
+  areaSqFt: number | null;
   advertisedRent: number;
+  rentProvided: boolean;
+  rentIsOverride: boolean;
   maintenance: number;
+  maintenanceProvided: boolean;
+  maintenanceIsOverride: boolean;
   maintenanceIncluded: boolean;
   deposit: number;
+  depositProvided: boolean;
+  depositIsOverride: boolean;
   brokerageMonths: number;
+  brokerageProvided: boolean;
+  brokerageIsOverride: boolean;
   claimedMetroMinutes: number | null;
   combinedRawText: string;
 }
-
-const DEFAULT_CITY_RENTS: Record<CityName, number> = {
-  Bengaluru: 38000,
-  Mumbai: 52000,
-  "Delhi NCR": 34000,
-  Hyderabad: 32000,
-  Pune: 29000,
-};
 
 export async function parseListingInput(input: AuditInput): Promise<ParsedListing> {
   const raw = input.listingInput.trim();
@@ -567,26 +590,49 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
         .replace(/\s{2,}/g, " ")
         .trim() || raw;
 
-  const advertisedRent =
-    input.advertisedRent && input.advertisedRent > 0
-      ? input.advertisedRent
-      : metaRent ?? extracted.rent ?? DEFAULT_CITY_RENTS[city];
+  const hasUserRentOverride = Boolean(input.advertisedRent && input.advertisedRent > 0);
+  const extractedRent = metaRent ?? extracted.rent;
+  const advertisedRent = hasUserRentOverride
+    ? (input.advertisedRent as number)
+    : extractedRent ?? 0;
+  const rentProvided = hasUserRentOverride || Boolean(extractedRent && extractedRent > 0);
 
+  const hasUserMaintOverride = input.maintenance !== undefined && input.maintenance >= 0;
+  const extractedMaint = metaMaint ?? extracted.maintenance;
   const maintenance = maintenanceIncluded
     ? 0
-    : input.maintenance !== undefined && input.maintenance >= 0
-    ? input.maintenance
-    : metaMaint ?? extracted.maintenance ?? 0;
+    : hasUserMaintOverride
+    ? (input.maintenance as number)
+    : extractedMaint ?? 0;
+  const maintenanceProvided =
+    maintenanceIncluded || hasUserMaintOverride || (extractedMaint !== undefined && extractedMaint >= 0);
 
-  const deposit =
-    input.deposit && input.deposit > 0
-      ? input.deposit
-      : metaDeposit ?? extracted.deposit ?? advertisedRent * 5;
+  const hasUserDepOverride = Boolean(input.deposit && input.deposit > 0);
+  const extractedDep = metaDeposit ?? extracted.deposit;
+  const deposit = hasUserDepOverride
+    ? (input.deposit as number)
+    : extractedDep ?? 0;
+  const depositProvided = hasUserDepOverride || Boolean(extractedDep && extractedDep > 0);
 
-  const brokerageMonths =
-    input.brokerageMonths !== undefined && input.brokerageMonths >= 0
-      ? input.brokerageMonths
-      : extracted.brokerageMonths ?? (portalSource === "NoBroker" ? 0 : 1);
+  const hasUserBrokOverride = input.brokerageMonths !== undefined && input.brokerageMonths >= 0;
+  const extractedBrok =
+    extracted.brokerageMonths ?? (portalSource === "NoBroker" ? 0 : undefined);
+  const brokerageMonths = hasUserBrokOverride
+    ? (input.brokerageMonths as number)
+    : extractedBrok ?? 0;
+  const brokerageProvided = hasUserBrokOverride || extractedBrok !== undefined;
+
+  const isUserOverridePin = Boolean(
+    typeof input.overrideLat === "number" &&
+      typeof input.overrideLng === "number" &&
+      input.overrideLat >= 6 &&
+      input.overrideLat <= 38 &&
+      input.overrideLng >= 68 &&
+      input.overrideLng <= 98
+  );
+  if (isUserOverridePin) {
+    exactCoords = { lat: input.overrideLat as number, lng: input.overrideLng as number };
+  }
 
   const claimedMetroMinutes =
     input.claimedMetroMinutes !== undefined && input.claimedMetroMinutes > 0
@@ -615,12 +661,22 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
     propertyTitle: cleanPlainTitle,
     localityQuery: localityQuery || slugLocalityHint || raw,
     exactCoords,
+    isUserOverridePin,
     bhkLabel: extracted.bhk || "2 BHK",
+    areaSqFt: extracted.areaSqFt ?? null,
     advertisedRent,
+    rentProvided,
+    rentIsOverride: hasUserRentOverride,
     maintenance,
+    maintenanceProvided,
+    maintenanceIsOverride: hasUserMaintOverride || Boolean(input.maintenanceIncluded),
     maintenanceIncluded,
     deposit,
+    depositProvided,
+    depositIsOverride: hasUserDepOverride,
     brokerageMonths,
+    brokerageProvided,
+    brokerageIsOverride: hasUserBrokOverride,
     claimedMetroMinutes,
     combinedRawText: identityText,
   };

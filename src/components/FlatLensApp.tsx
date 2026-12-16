@@ -85,6 +85,8 @@ function FlatLensWorkspaceInner() {
       deposit?: number;
       claimedMetroMinutes?: number;
       listingText?: string;
+      overrideLat?: number;
+      overrideLng?: number;
     }) => {
       setLoading(true);
       setError(null);
@@ -109,8 +111,8 @@ function FlatLensWorkspaceInner() {
           payload.maintenanceIncluded
             ? "maintenance included"
             : payload.maintenance && payload.maintenance > 0
-            ? `+ ${payload.maintenance} maint`
-            : "",
+              ? `+ ${payload.maintenance} maint`
+              : "",
           payload.deposit ? `${payload.deposit} dep` : "",
           payload.claimedMetroMinutes ? `${payload.claimedMetroMinutes} min metro` : "",
           payload.listingText ? payload.listingText : "",
@@ -259,9 +261,8 @@ function FlatLensWorkspaceInner() {
                           setReport(null);
                         }
                       }}
-                      className={`w-full text-left px-3 py-1.5 font-mono-num text-xs hover:bg-slate-50 ${
-                        c === city ? "text-emerald-700 font-semibold bg-emerald-50/50" : "text-slate-700"
-                      }`}
+                      className={`w-full text-left px-3 py-1.5 font-mono-num text-xs hover:bg-slate-50 ${c === city ? "text-emerald-700 font-semibold bg-emerald-50/50" : "text-slate-700"
+                        }`}
                     >
                       {c}
                     </button>
@@ -280,11 +281,10 @@ function FlatLensWorkspaceInner() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`h-full flex items-center border-b-2 font-mono-num text-xs whitespace-nowrap transition-colors ${
-                    active
-                      ? "border-emerald-600 text-emerald-700 font-semibold"
-                      : "border-transparent text-slate-600 hover:text-slate-900"
-                  }`}
+                  className={`h-full flex items-center border-b-2 font-mono-num text-xs whitespace-nowrap transition-colors ${active
+                    ? "border-emerald-600 text-emerald-700 font-semibold"
+                    : "border-transparent text-slate-600 hover:text-slate-900"
+                    }`}
                 >
                   {tab.label}
                 </button>
@@ -335,11 +335,10 @@ function FlatLensWorkspaceInner() {
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`shrink-0 px-3 py-1 rounded-md font-mono-num text-xs border ${
-                activeTab === tab.id
-                  ? "bg-slate-900 text-white border-slate-900"
-                  : "bg-white text-slate-600 border-slate-200"
-              }`}
+              className={`shrink-0 px-3 py-1 rounded-md font-mono-num text-xs border ${activeTab === tab.id
+                ? "bg-slate-900 text-white border-slate-900"
+                : "bg-white text-slate-600 border-slate-200"
+                }`}
             >
               {tab.label}
             </button>
