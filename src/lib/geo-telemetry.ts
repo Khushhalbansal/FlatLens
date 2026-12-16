@@ -577,6 +577,13 @@ export async function geocodeIndianPlace(
     return out.join(", ") || cleanNoZone || city;
   };
 
+  const isBareCityHit = (labelStr: string): boolean => {
+    const bare = labelStr.split(",")[0]?.trim().toLowerCase() || "";
+    const queryIsOnlyCity = cleanNoZone.toLowerCase() === city.toLowerCase();
+    if (queryIsOnlyCity) return false;
+    return /^(?:bengaluru|bangalore|mumbai|delhi|new delhi|delhi ncr|hyderabad|pune)$/.test(bare);
+  };
+
   // Avoid sending bare outer-district suburbs with ", Mumbai" only; try city first, then state/country fallback
   let nomHit = await tryNominatim(
     cleanNoZone.toLowerCase().includes(city.toLowerCase())
@@ -590,7 +597,7 @@ export async function geocodeIndianPlace(
     }
   }
 
-  if (nomHit) {
+  if (nomHit && !isBareCityHit(nomHit.label)) {
     return {
       point: { ...nomHit, label: formatGeoLabel(nomHit.label) },
       live: true,
@@ -618,7 +625,7 @@ export async function geocodeIndianPlace(
     const refined = await tryFirecrawlAddressRefine(cleanNoZone, city);
     if (refined) {
       const arcRefined = await tryArcGisSingleLine(`${refined}, ${city}, India`, 78);
-      if (arcRefined) {
+      if (arcRefined && !isBareCityHit(arcRefined.label)) {
         return {
           point: { ...arcRefined, label: formatGeoLabel(arcRefined.label) },
           live: true,
@@ -629,7 +636,7 @@ export async function geocodeIndianPlace(
   }
 
   const arcFallback = await tryArcGisSingleLine(`${cleanNoZone}, ${city}, India`, 70);
-  if (arcFallback) {
+  if (arcFallback && !isBareCityHit(arcFallback.label)) {
     return {
       point: { ...arcFallback, label: formatGeoLabel(arcFallback.label) },
       live: true,
