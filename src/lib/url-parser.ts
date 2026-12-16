@@ -454,7 +454,7 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
         // Ignore generic anti-bot/error/homepage titles that lose the URL locality
         if (
           cleanedMetaTitle.length > 5 &&
-          !/just a moment|access denied|attention required|403|404|nobroker|magicbricks|99acres|without\s*brokerage|property\s*(?:portal|site|in\s*india)|real\s*estate\s*in\s*india/i.test(
+          !/just a moment|access denied|attention required|403|404|nobroker|magicbricks|99acres|google\s*maps|without\s*brokerage|property\s*(?:portal|site|in\s*india)|real\s*estate\s*in\s*india/i.test(
             cleanedMetaTitle
           )
         ) {
