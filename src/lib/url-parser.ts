@@ -137,19 +137,34 @@ function extractMoneySignals(text: string): {
     : null;
   const depMatch = preDep || postDep;
   if (depMatch) {
-    deposit = parseIndianMoney(depMatch[1], depMatch[2]);
+    const depCandidate = parseIndianMoney(depMatch[1], depMatch[2]);
+    if (depCandidate !== undefined && depCandidate >= 1000 && depCandidate <= 50_000_000) {
+      deposit = depCandidate;
+    }
     working = working.replace(depMatch[0], " ");
   }
 
   let rent: number | undefined;
-  const explicitRent = working.match(
-    /(?:\b(?:rent|price|asking)\b\s*[:=|\-\n\s]*(?:₹|rs\.?|inr)?|(?:₹|rs\.?)\s*|for-rs-)(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i
+  const rawRentMatches = Array.from(
+    working.matchAll(
+      /(?:\b(?:rent|price|asking)\b\s*[:=|\-\n\s]*(?:₹|rs\.?|inr)?|(?:₹|rs\.?)\s*|for-rs-)(\d[\d,.]*)(?!\s*(?:bhk|rk|bath|bed|bedroom|photos|pics|km|min|floor|sqft|sq))\s*(k|lac|lakh|lakhs|l)?/gi
+    )
   );
-  if (explicitRent) {
-    rent = parseIndianMoney(explicitRent[1], explicitRent[2]);
-  } else {
+  for (const rm of rawRentMatches) {
+    const candidate = parseIndianMoney(rm[1], rm[2]);
+    if (candidate !== undefined && candidate >= 2500 && candidate <= 2_000_000) {
+      rent = candidate;
+      break;
+    }
+  }
+  if (rent === undefined) {
     const kMatch = working.match(/\b(\d{2,3}(?:\.\d+)?)\s*k\b/i);
-    if (kMatch) rent = parseIndianMoney(kMatch[1], "k");
+    if (kMatch) {
+      const kCandidate = parseIndianMoney(kMatch[1], "k");
+      if (kCandidate !== undefined && kCandidate >= 2500 && kCandidate <= 2_000_000) {
+        rent = kCandidate;
+      }
+    }
   }
 
   let areaSqFt: number | undefined;

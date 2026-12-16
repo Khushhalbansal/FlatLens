@@ -85,6 +85,33 @@ function assert(cond, msg) {
   assert(t4.report.monthlyCost.peakCommuteMonthly > 0, "T4 commute monthly cost added when workplace entered");
   console.log("PASS T4 (Pin Override & Real Commute):", t4.report.propertyPoint, "commute=", t4.report.commute.peakMinutes + "m");
 
+  // 5. Multi-portal live coverage: 99acres Whitefield (no Duravani drift / no rent=2), Housing Gachibowli, MagicBricks Gurgaon
+  const ac99Url =
+    "https://www.99acres.com/2-bhk-bedroom-apartment-flat-for-rent-in-whitefield-bangalore-east-1390-sqft-r1-spid-F94088488";
+  const t5 = await audit({ listingInput: ac99Url, workplace: "", city: "Bengaluru" });
+  assert(t5.status === 200 && t5.report, "T5 HTTP 200");
+  const distWf = haversineKm(t5.report.propertyPoint.lat, t5.report.propertyPoint.lng, 12.9698, 77.75);
+  assert(distWf <= 2.0, `T5 99acres Whitefield drifted ${distWf.toFixed(2)}km (${t5.report.locality})`);
+  assert(
+    t5.report.monthlyCost.advertisedRent === 0 || t5.report.monthlyCost.advertisedRent >= 2500,
+    `T5 invalid rent parsed: ${t5.report.monthlyCost.advertisedRent}`
+  );
+  assert(t5.report.areaSqFt === 1390, `T5 expected 1390 sqft got ${t5.report.areaSqFt}`);
+  assert(t5.report.telemetry.nearbyParkCount >= 2, `T5 expected parks >= 2 got ${t5.report.telemetry.nearbyParkCount}`);
+  console.log("PASS T5 (99acres Whitefield & No BHK-as-Rent):", distWf.toFixed(2) + "km", "rent=", t5.report.monthlyCost.advertisedRent);
+
+  const housingUrl =
+    "https://housing.com/rent/21512474-1230-sqft-2-bhk-apartment-on-rent-in-gachibowli-hyderabad";
+  const t6 = await audit({ listingInput: housingUrl, workplace: "", city: "Hyderabad" });
+  assert(t6.status === 200 && t6.report, "T6 HTTP 200");
+  const distGach = haversineKm(t6.report.propertyPoint.lat, t6.report.propertyPoint.lng, 17.441, 78.345);
+  assert(distGach <= 1.2, `T6 Housing Gachibowli drifted ${distGach.toFixed(2)}km (${t6.report.locality})`);
+  assert(t6.report.monthlyCost.advertisedRent === 43000, `T6 expected rent 43000 got ${t6.report.monthlyCost.advertisedRent}`);
+  assert(t6.report.monthlyCost.hiddenMaintenance === 2000, `T6 expected maint 2000 got ${t6.report.monthlyCost.hiddenMaintenance}`);
+  assert(t6.report.monthlyCost.depositAmount === 86000, `T6 expected dep 86000 got ${t6.report.monthlyCost.depositAmount}`);
+  assert(t6.report.telemetry.nearbyHospitalCount >= 3, `T6 expected hospitals >= 3 got ${t6.report.telemetry.nearbyHospitalCount}`);
+  console.log("PASS T6 (Housing Gachibowli & Multi-Hospital Radius):", t6.report.locality, "hosp=", t6.report.telemetry.nearbyHospitalCount);
+
   console.log("\nALL REGRESSION CHECKS PASSED!");
 })().catch((err) => {
   console.error(err);
