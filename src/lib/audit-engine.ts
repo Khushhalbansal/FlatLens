@@ -47,6 +47,18 @@ export async function runPropertyTruthAudit(input: AuditInput): Promise<AuditRep
     societyHistory
   );
 
+  const cleanLocalityParts: string[] = [];
+  const seenLocality = new Set<string>();
+  for (const part of originGeo.point.label.split(",")) {
+    const trimmed = part.replace(/\s+/g, " ").trim();
+    if (!trimmed) continue;
+    const norm = trimmed.toLowerCase();
+    if (seenLocality.has(norm)) continue;
+    seenLocality.add(norm);
+    cleanLocalityParts.push(trimmed);
+  }
+  const cleanLocality = cleanLocalityParts.join(", ") || originGeo.point.label;
+
   return {
     id: `audit-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     auditedAt: new Date().toISOString(),
@@ -54,11 +66,11 @@ export async function runPropertyTruthAudit(input: AuditInput): Promise<AuditRep
     portalSource: parsed.portalSource,
     originalUrl: parsed.originalUrl,
     propertyTitle: parsed.propertyTitle,
-    locality: originGeo.point.label,
+    locality: cleanLocality,
     locationConfidence: parsed.isUserOverridePin ? "EXACT_BUILDING_GPS" : originGeo.confidence,
     bhkLabel: parsed.bhkLabel,
     areaSqFt: parsed.areaSqFt,
-    propertyPoint: originGeo.point,
+    propertyPoint: { ...originGeo.point, label: cleanLocality },
     workplacePoint: destGeo ? destGeo.point : null,
     truthScore: forensic.truthScore,
     riskTier: forensic.riskTier,

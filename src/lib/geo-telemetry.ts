@@ -544,14 +544,40 @@ export async function geocodeIndianPlace(
     }
   }
 
+  const cleanNoZone = streetProbe || cleaned;
+  const formatGeoLabel = (rawLabel: string): string => {
+    const parts = rawLabel
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 1);
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const part of parts) {
+      const norm = part.toLowerCase();
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      out.push(part);
+    }
+    if (out.length === 1 && /^(?:block|tower|wing)\s*\d+$/i.test(out[0])) {
+      const hintParts = cleanNoZone.split(",").map((s) => s.trim()).filter((s) => s.length > 2);
+      for (const hp of hintParts.slice(0, 2)) {
+        if (!seen.has(hp.toLowerCase())) {
+          seen.add(hp.toLowerCase());
+          out.push(hp);
+        }
+      }
+    }
+    return out.join(", ") || cleanNoZone || city;
+  };
+
   // Avoid sending bare outer-district suburbs with ", Mumbai" only; try city first, then state/country fallback
   let nomHit = await tryNominatim(
-    cleaned.toLowerCase().includes(city.toLowerCase())
-      ? `${cleaned}, India`
-      : `${cleaned}, ${city}, India`
+    cleanNoZone.toLowerCase().includes(city.toLowerCase())
+      ? `${cleanNoZone}, India`
+      : `${cleanNoZone}, ${city}, India`
   );
   if (!nomHit) {
-    const withoutCity = cleaned.replace(new RegExp(`\\b${city}\\b`, "gi"), "").trim();
+    const withoutCity = cleanNoZone.replace(new RegExp(`\\b${city}\\b`, "gi"), "").trim();
     if (withoutCity) {
       nomHit = await tryNominatim(`${withoutCity}, ${state}, India`);
     }
@@ -559,27 +585,46 @@ export async function geocodeIndianPlace(
 
   if (nomHit) {
     return {
-      point: nomHit,
+      point: { ...nomHit, label: formatGeoLabel(nomHit.label) },
       live: true,
       confidence: hasStreetOrDirection ? "STREET_LANDMARK_MATCH" : "SUBURB_CENTROID_APPROX",
     };
   }
 
+  // If the query is essentially a broad known hub name without a specific street/building prefix, use hub before loose ArcGIS fuzzy matching
+  if (hubMatch && !hasStreetOrDirection) {
+    const remainder = cleanNoZone
+      .replace(hubMatch.pattern, "")
+      .replace(new RegExp(`\\b${city}\\b|india`, "gi"), "")
+      .replace(/[^a-z0-9]/gi, "");
+    if (remainder.length <= 6) {
+      return {
+        point: { lat: hubMatch.lat, lng: hubMatch.lng, label: hubMatch.label },
+        live: true,
+        confidence: "SUBURB_CENTROID_APPROX",
+      };
+    }
+  }
+
   // Zero-billing web search refinement for obscure society/tower names missing a street road
   if (!hasStreetOrDirection && !hubMatch) {
-    const refined = await tryFirecrawlAddressRefine(cleaned, city);
+    const refined = await tryFirecrawlAddressRefine(cleanNoZone, city);
     if (refined) {
       const arcRefined = await tryArcGisSingleLine(`${refined}, ${city}, India`, 78);
       if (arcRefined) {
-        return { point: arcRefined, live: true, confidence: "WEB_SEARCH_REFINED" };
+        return {
+          point: { ...arcRefined, label: formatGeoLabel(arcRefined.label) },
+          live: true,
+          confidence: "WEB_SEARCH_REFINED",
+        };
       }
     }
   }
 
-  const arcFallback = await tryArcGisSingleLine(`${cleaned}, ${city}, India`, 70);
+  const arcFallback = await tryArcGisSingleLine(`${cleanNoZone}, ${city}, India`, 70);
   if (arcFallback) {
     return {
-      point: arcFallback,
+      point: { ...arcFallback, label: formatGeoLabel(arcFallback.label) },
       live: true,
       confidence: hasStreetOrDirection ? "STREET_LANDMARK_MATCH" : "SUBURB_CENTROID_APPROX",
     };
@@ -855,8 +900,9 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
   const arcGroups: Array<{ cats: string; distance: number; max: number }> = [
     { cats: "Train Station,Metro Station,Subway Station", distance: 5000, max: 10 },
     { cats: "Shopping Center", distance: 3800, max: 8 },
-    { cats: "Supermarket,Department Store", distance: 3800, max: 10 },
-    { cats: "Hospital,Pharmacy", distance: 3200, max: 10 },
+    { cats: "Supermarket,Department Store,Grocery", distance: 3600, max: 12 },
+    { cats: "Hospital,Medical Clinic", distance: 4200, max: 8 },
+    { cats: "Pharmacy", distance: 2200, max: 6 },
     { cats: "Park,Garden", distance: 3500, max: 8 },
     { cats: "School", distance: 2600, max: 8 },
   ];
@@ -1151,10 +1197,12 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
       continue;
     }
 
-    // Filter eateries mis-tagged as supermarkets
+    // Filter eateries, wholesale traders & non-grocery shops mis-tagged as supermarkets
     if (
       p.category === "supermarket" &&
-      /\b(?:tiffins?|restaurant|dhaba|cafe|bakery|sweets?|caterers|motors|jewellers)\b/i.test(p.name) &&
+      /\b(?:tiffins?|restaurant|dhaba|cafe|bakery|sweets?|caterers|motors|jewellers|traders|trading|enterprises)\b/i.test(
+        p.name
+      ) &&
       !/\b(?:super\s*market|supermarket|mart|bazaar|bazar|hypermarket|fresh|more|reliance|dmart|spencer|star)\b/i.test(
         p.name
       )

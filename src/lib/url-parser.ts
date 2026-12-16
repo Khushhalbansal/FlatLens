@@ -292,9 +292,10 @@ function extractStructuredFromMarkdown(md: string): {
     : "";
 
   const rentM =
-    md.match(/(?:^|\n|\|)\s*Rent\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i) ||
+    md.match(/(?:^|\n|\|)\s*Rent\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)(?!\s*(?:bhk|rk|bath|bed))\s*(k|lac|lakh|lakhs|l)?/i) ||
     md.match(/\|\s*verified\s*\|\s*(?:₹|rs\.?)?\s*([\d,]{4,9})/i) ||
-    md.match(/total monthly rent is Rs\.?\s*([\d,]{4,9})/i);
+    md.match(/total monthly rent is Rs\.?\s*([\d,]{4,9})/i) ||
+    md.match(/(?:₹|rs\.?)\s*([\d,]{4,9})(?:\s*(?:\/|\s*per\s*)?\s*(?:mo|month|pm))?/i);
 
   const depM =
     md.match(/(?:Security\s*Deposit|Deposit)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i) ||
@@ -305,11 +306,15 @@ function extractStructuredFromMarkdown(md: string): {
     md.match(/\|\s*Maintenance\s*\|\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i);
 
   const sqftM =
-    md.match(/Built\s*up\s*area\s*[\n|:]+\s*(\d{3,4})\s*sq/i) ||
-    md.match(/\b(\d{3,4})\s*sq\.?\s*ft/i);
+    md.match(/(?:Super\s*(?:Built[\s-]*up)?\s*Area|Built[\s-]*up\s*Area)\s*[\n|:]+\s*(\d{3,4})\s*sq/i) ||
+    md.match(/#\s*[1-5]\s*BHK[^\n]*?(\d{3,4})\s*sq\.?\s*ft/i);
 
   const brokPipeM = md.match(/\|\s*Brokerage\s*\|\s*(?:₹|rs\.?)?\s*([\d,]{3,9})/i);
-  const parsedRent = rentM ? parseIndianMoney(rentM[1], rentM[2]) : undefined;
+  const rawParsedRent = rentM ? parseIndianMoney(rentM[1], rentM[2]) : undefined;
+  const parsedRent =
+    rawParsedRent !== undefined && rawParsedRent >= 2500 && rawParsedRent <= 2_000_000
+      ? rawParsedRent
+      : undefined;
   let structuredBrokerageMonths: number | undefined;
   if (brokPipeM && parsedRent && parsedRent > 0) {
     const brokAmt = parseIndianMoney(brokPipeM[1]);
@@ -629,7 +634,7 @@ export async function parseListingInput(input: AuditInput): Promise<ParsedListin
       const meta = await fetchSafeListingOgMeta(urlObj);
       if (meta.exactCoords) exactCoords = meta.exactCoords;
       if (meta.structuredLocation) structuredLocation = meta.structuredLocation;
-      if (meta.structuredRent && meta.structuredRent > 0) metaRent = meta.structuredRent;
+      if (meta.structuredRent && meta.structuredRent >= 2500) metaRent = meta.structuredRent;
       if (meta.structuredDeposit && meta.structuredDeposit > 0) metaDeposit = meta.structuredDeposit;
       if (meta.structuredMaint && meta.structuredMaint > 0) metaMaint = meta.structuredMaint;
       if (meta.structuredMaintFlag === false) metaMaintFalse = true;
