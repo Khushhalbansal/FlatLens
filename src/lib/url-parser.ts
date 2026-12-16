@@ -111,11 +111,11 @@ function extractMoneySignals(text: string): {
     );
   } else {
     const preMaint = working.match(
-      /(?:\+\s*)?(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l)?\s*(?:\/\s*m(?:o|onth)?\s*)?(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\b/i
+      /(?:\+\s*)?(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?\s*(?:\/\s*m(?:o|onth)?\s*)?(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\b/i
     );
     const postMaint = !preMaint
       ? working.match(
-          /\b(?:maint(?:enance)?|soc(?:iety)?\s*charges?)\s*[:=|\-\s]+(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l)?/i
+          /\b(?:monthly\s*maint(?:enance)?|maint(?:enance)?|soc(?:iety)?\s*charges?)\s*[:=|\-\n\s]+(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i
         )
       : null;
     const maintMatch = preMaint || postMaint;
@@ -127,11 +127,11 @@ function extractMoneySignals(text: string): {
 
   let deposit: number | undefined;
   const preDep = working.match(
-    /(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l|cr)?\s*(?:dep(?:osit)?|security)\b/i
+    /(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l|cr)?\s*(?:dep(?:osit)?|security)\b/i
   );
   const postDep = !preDep
     ? working.match(
-        /\b(?:dep(?:osit)?|security)\s*[:=-]?\s*(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lakh|lakhs|l|cr)?/i
+        /\b(?:security\s*dep(?:osit)?|dep(?:osit)?|security)\s*[:=|\-\n\s]*(?:₹|rs\.?|inr)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l|cr)?/i
       )
     : null;
   const depMatch = preDep || postDep;
@@ -142,7 +142,7 @@ function extractMoneySignals(text: string): {
 
   let rent: number | undefined;
   const explicitRent = working.match(
-    /(?:\b(?:rent|price|asking)\b\s*[:=-]?\s*(?:₹|rs\.?|inr)?|(?:₹|rs\.?)\s*|for-rs-)(\d[\d,.]*)\s*(k|lakh|lakhs|l)?/i
+    /(?:\b(?:rent|price|asking)\b\s*[:=|\-\n\s]*(?:₹|rs\.?|inr)?|(?:₹|rs\.?)\s*|for-rs-)(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i
   );
   if (explicitRent) {
     rent = parseIndianMoney(explicitRent[1], explicitRent[2]);
@@ -192,7 +192,7 @@ function formatSlugPhrase(slug: string): string {
 }
 
 function cleanSlugTitle(urlObj: URL): { title: string; localityHint: string } {
-  const rawPath = decodeURIComponent(urlObj.pathname);
+  const rawPath = decodeURIComponent(urlObj.pathname).replace(/&id=.*$/i, "");
 
   // Extract structured locality from Indian portal URLs, e.g.:
   // /property/2-bhk-apartment-for-rent-in-bhayandar-west-mumbai-for-rs-22000-month/8a9f.../detail
@@ -248,7 +248,47 @@ interface SafeListingMeta {
   structuredMaintFlag?: boolean;
 }
 
-function extractEmbeddedPortalMeta(html: string): SafeListingMeta {
+function cleanAddressNoise(rawAddr: string): string {
+  return rawAddr
+    .replace(/\s*-\s*(?:Mira Road and Beyond|Navi Mumbai|MMR|Thane|North|South|East|West)\b[^,]*/gi, "")
+    .replace(/,\s*(?:Maharashtra|Karnataka|Telangana|Delhi|Haryana|Uttar Pradesh|India)\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractStructuredFromMarkdown(md: string): {
+  structuredLocation?: string;
+  structuredRent?: number;
+  structuredDeposit?: number;
+  structuredMaint?: number;
+} {
+  const addrMatch = md.match(/(?:^|\n|\|)\s*(?:-\s*)?Address\s*[\n|:]+\s*([^\n|]{4,160})/i);
+  const landmarkMatch = md.match(/(?:^|\n|\|)\s*(?:-\s*)?Landmarks?\s*[\n|:]+\s*([^\n|]{4,160})/i);
+
+  const addrClean = addrMatch?.[1] ? cleanAddressNoise(addrMatch[1]) : "";
+  const landmarkClean = landmarkMatch?.[1]
+    ? landmarkMatch[1]
+        .replace(/\b[1-5]\s*bhk\b|\bfurnished\b|\bflat\b|\bon\s*rent\b|\bapartment\b/gi, "")
+        .replace(/\s+/g, " ")
+        .trim()
+    : "";
+
+  const rentM = md.match(/(?:^|\n|\|)\s*Rent\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i);
+  const depM = md.match(/(?:Security\s*Deposit|Deposit)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i);
+  const maintM = md.match(/(?:Monthly\s*Maintenance|Maintenance)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l)?/i);
+
+  const structuredLocation =
+    addrClean || (landmarkClean ? landmarkClean : undefined);
+
+  return {
+    structuredLocation: structuredLocation || undefined,
+    structuredRent: rentM ? parseIndianMoney(rentM[1], rentM[2]) : undefined,
+    structuredDeposit: depM ? parseIndianMoney(depM[1], depM[2]) : undefined,
+    structuredMaint: maintM ? parseIndianMoney(maintM[1], maintM[2]) : undefined,
+  };
+}
+
+function extractEmbeddedPortalMeta(html: string, hostname: string): SafeListingMeta {
   const titleMatch =
     html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
     html.match(/<title[^>]*>([^<]+)<\/title>/i);
@@ -256,23 +296,41 @@ function extractEmbeddedPortalMeta(html: string): SafeListingMeta {
     /<meta[^>]+(?:property=["']og:description["']|name=["']description["'])[^>]+content=["']([^"']+)["']/i
   );
 
-  // Extract embedded exact GPS coordinates (NoBroker / Schema.org GeoCoordinates / 99acres / MagicBricks / Housing)
+  // Extract MagicBricks structured DOM Address & Landmarks labels when direct HTML succeeds
+  const mbAddrMatch = html.match(
+    /more-dtl__list--label">\s*Address\s*<\/div>\s*<div[^>]*class="mb-ldp__more-dtl__list--value">([^<]+)<\/div>/i
+  );
+  const mbAddr = mbAddrMatch?.[1] ? cleanAddressNoise(mbAddrMatch[1]) : undefined;
+
+  // Extract embedded exact GPS coordinates (handling both lat-then-lng and lng-then-lat schemas)
   let exactCoords: { lat: number; lng: number } | undefined;
-  const latLngPair =
+  const latFirst =
     html.match(/"latitude"\s*:\s*"?(\d{1,2}\.\d{3,})"?[^}]{0,120}"longitude"\s*:\s*"?(\d{1,2}\.\d{3,})"?/i) ||
     html.match(/"lat"\s*:\s*"?(\d{1,2}\.\d{3,})"?[^}]{0,120}"(?:lng|lon|long|longitude)"\s*:\s*"?(\d{1,2}\.\d{3,})"?/i);
-  if (latLngPair) {
-    const lat = Number.parseFloat(latLngPair[1]);
-    const lng = Number.parseFloat(latLngPair[2]);
-    // Validate strictly within India's geographic bounds
+  const lngFirst = html.match(
+    /"longitude"\s*:\s*"?(\d{1,2}\.\d{3,})"?[^}]{0,120}"latitude"\s*:\s*"?(\d{1,2}\.\d{3,})"?/i
+  );
+  if (latFirst) {
+    const lat = Number.parseFloat(latFirst[1]);
+    const lng = Number.parseFloat(latFirst[2]);
+    if (lat >= 6 && lat <= 38 && lng >= 68 && lng <= 98) {
+      exactCoords = { lat, lng };
+    }
+  } else if (lngFirst) {
+    const lng = Number.parseFloat(lngFirst[1]);
+    const lat = Number.parseFloat(lngFirst[2]);
     if (lat >= 6 && lat <= 38 && lng >= 68 && lng <= 98) {
       exactCoords = { lat, lng };
     }
   }
 
+  const isCorpNoise = (val?: string) =>
+    Boolean(val && /magicbricks|times centre|film city|realty services|nobroker\.in|99acres/i.test(val));
+
   const grabJsonStr = (key: string) => {
-    const m = html.match(new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]{2,120})"`, "i"));
-    return m?.[1]?.trim();
+    const m = html.match(new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]{2,140})"`, "i"));
+    const v = m?.[1]?.trim();
+    return v && !isCorpNoise(v) ? v : undefined;
   };
   const grabJsonNum = (key: string) => {
     const m = html.match(new RegExp(`"${key}"\\s*:\\s*(\\d{3,9})`, "i"));
@@ -288,11 +346,20 @@ function extractEmbeddedPortalMeta(html: string): SafeListingMeta {
   const structuredMaintFlag =
     maintBoolMatch ? maintBoolMatch[1].toLowerCase() === "true" : undefined;
 
+  const structuredLocation =
+    mbAddr || [society, street, locality].filter(Boolean).join(", ") || undefined;
+
+  // MagicBricks' head schema GeoCoordinates frequently drops an approximate coast/ward centroid;
+  // prefer geocoding its exact Address box when it specifies a road/street/tower.
+  const suppressRoughGeo =
+    hostname.includes("magicbricks") &&
+    Boolean(structuredLocation && /\b(road|feet|ft|marg|street|tower|sector|phase)\b/i.test(structuredLocation));
+
   return {
     ogTitle: titleMatch?.[1]?.trim(),
     ogDescription: [descMatch?.[1]?.trim(), ownerDesc].filter(Boolean).join(" ").trim(),
-    exactCoords,
-    structuredLocation: [society, street, locality].filter(Boolean).join(", ") || undefined,
+    exactCoords: suppressRoughGeo ? undefined : exactCoords,
+    structuredLocation,
     structuredRent: grabJsonNum("rent"),
     structuredDeposit: grabJsonNum("deposit"),
     structuredMaint: grabJsonNum("maintenanceAmount"),
@@ -305,10 +372,12 @@ async function fetchSafeListingOgMeta(urlObj: URL): Promise<SafeListingMeta> {
     return {};
   }
 
-  // 1. Try fast public HTML fetch first (captures embedded GeoCoordinates, rent, deposit, society & owner notes)
+  const hostLower = urlObj.hostname.toLowerCase();
+
+  // 1. Try fast public HTML fetch first (works cleanly on NoBroker, captures GeoCoordinates, rent, deposit, society)
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+    const timer = setTimeout(() => controller.abort(), 3600);
     const res = await fetch(urlObj.toString(), {
       method: "GET",
       signal: controller.signal,
@@ -316,28 +385,29 @@ async function fetchSafeListingOgMeta(urlObj: URL): Promise<SafeListingMeta> {
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
         Accept: "text/html,application/xhtml+xml",
+        "Accept-Language": "en-IN,en;q=0.9",
       },
       redirect: "follow",
     });
     clearTimeout(timer);
     if (res.ok) {
-      const html = (await res.text()).slice(0, 220_000);
-      const parsedMeta = extractEmbeddedPortalMeta(html);
-      if (parsedMeta.exactCoords || parsedMeta.ogTitle || parsedMeta.structuredLocation) {
+      const html = (await res.text()).slice(0, 1_100_000);
+      const parsedMeta = extractEmbeddedPortalMeta(html, hostLower);
+      if (parsedMeta.exactCoords || parsedMeta.structuredLocation || parsedMeta.ogTitle) {
         return parsedMeta;
       }
     }
   } catch {
-    // Fall back to Firecrawl below when portals block direct fetches
+    // Fall back to Firecrawl v2 below when portals block direct datacenter fetches (e.g. MagicBricks/99acres)
   }
 
-  // 2. Firecrawl fallback for Cloudflare/JS-gated portals
+  // 2. Firecrawl v2 fallback for WAF/Cloudflare/JS-gated portals
   const firecrawlKey = process.env.FIRECRAWL_API_KEY;
   if (firecrawlKey) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
-      const fcRes = await fetch("https://api.firecrawl.dev/v1/scrape", {
+      const timer = setTimeout(() => controller.abort(), 6500);
+      const fcRes = await fetch("https://api.firecrawl.dev/v2/scrape", {
         method: "POST",
         signal: controller.signal,
         headers: {
@@ -355,11 +425,14 @@ async function fetchSafeListingOgMeta(urlObj: URL): Promise<SafeListingMeta> {
         const fcData = (await fcRes.json()) as {
           data?: { metadata?: { title?: string; description?: string }; markdown?: string };
         };
-        const md = (fcData.data?.markdown || "").slice(0, 2500);
-        if (md || fcData.data?.metadata?.title) {
+        const fullMd = fcData.data?.markdown || "";
+        const mdParsed = extractStructuredFromMarkdown(fullMd);
+        const mdExcerpt = fullMd.slice(0, 3200);
+        if (mdExcerpt || fcData.data?.metadata?.title) {
           return {
             ogTitle: fcData.data?.metadata?.title?.trim(),
-            ogDescription: [fcData.data?.metadata?.description, md].filter(Boolean).join(" ").trim(),
+            ogDescription: [fcData.data?.metadata?.description, mdExcerpt].filter(Boolean).join(" ").trim(),
+            ...mdParsed,
           };
         }
       }

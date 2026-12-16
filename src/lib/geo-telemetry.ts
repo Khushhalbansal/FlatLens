@@ -33,7 +33,8 @@ const KNOWN_HUBS: Array<{ pattern: RegExp; lat: number; lng: number; label: stri
   { pattern: /marathahalli/i, lat: 12.9592, lng: 77.6974, label: "Marathahalli, Bengaluru" },
   { pattern: /manyata|hebbal/i, lat: 13.0458, lng: 77.6203, label: "Manyata / Hebbal, Bengaluru" },
   { pattern: /electronic city/i, lat: 12.8452, lng: 77.6602, label: "Electronic City, Bengaluru" },
-  { pattern: /bhayandar west|bhayander west/i, lat: 19.3009, lng: 72.8505, label: "Bhayandar West, Mira-Bhayandar" },
+  { pattern: /60\s*feet\s*road.*bhayandar|bhayandar.*60\s*feet/i, lat: 19.3001, lng: 72.8524, label: "60 Feet Road, Bhayandar West" },
+  { pattern: /bhayandar west|bhayander west/i, lat: 19.3005, lng: 72.8495, label: "Bhayandar West, Mira-Bhayandar" },
   { pattern: /bhayandar east|bhayander east/i, lat: 19.3075, lng: 72.8615, label: "Bhayandar East, Mira-Bhayandar" },
   { pattern: /bhayandar|bhayander/i, lat: 19.3012, lng: 72.8517, label: "Bhayandar, Mira-Bhayandar" },
   { pattern: /mira road/i, lat: 19.2813, lng: 72.8562, label: "Mira Road, Mira-Bhayandar" },
@@ -412,8 +413,14 @@ export async function geocodeIndianPlace(
     >(nomUrl, 3600);
     if (!data || data.length === 0) return null;
 
-    // Pick candidate within metro region (~95 km of city anchor)
+    const asksWest = /\bwest\b/i.test(cleaned);
+    const asksEast = /\beast\b/i.test(cleaned);
+
+    // Pick candidate within metro region (~95 km of city anchor) without East/West reversal
     for (const item of data) {
+      const dn = item.display_name || "";
+      if (asksWest && /\b(?:east|eas)\b/i.test(dn) && !/\bwest\b/i.test(dn)) continue;
+      if (asksEast && /\bwest\b/i.test(dn) && !/\b(?:east|eas)\b/i.test(dn)) continue;
       const lat = Number.parseFloat(item.lat);
       const lng = Number.parseFloat(item.lon);
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
@@ -422,12 +429,54 @@ export async function geocodeIndianPlace(
         return {
           lat,
           lng,
-          label: item.display_name.split(",").slice(0, 2).join(", "),
+          label: dn.split(",").slice(0, 2).join(", "),
         };
       }
     }
     return null;
   };
+
+  const tryArcGisSingleLine = async (searchText: string, minScore = 82) => {
+    const arcUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&SingleLine=${encodeURIComponent(
+      searchText
+    )}&location=${anchor.lng},${anchor.lat}&distance=85000&maxLocations=4&outFields=Match_addr,PlaceName,City,Region`;
+    const arcData = await fetchJsonWithTimeout<{
+      candidates?: Array<{
+        address?: string;
+        score?: number;
+        location?: { x: number; y: number };
+        attributes?: { Match_addr?: string; PlaceName?: string };
+      }>;
+    }>(arcUrl, 3600);
+    if (!arcData?.candidates) return null;
+    for (const c of arcData.candidates) {
+      const lat = c.location?.y;
+      const lng = c.location?.x;
+      if (typeof lat !== "number" || typeof lng !== "number") continue;
+      if ((c.score ?? 0) < minScore) continue;
+      const dist = haversineKm({ lat, lng, label: "" }, { lat: anchor.lat, lng: anchor.lng, label: "" });
+      if (dist <= 95) {
+        const lbl = c.attributes?.PlaceName || c.address?.split(",").slice(0, 2).join(", ") || cleaned;
+        return { lat, lng, label: lbl };
+      }
+    }
+    return null;
+  };
+
+  // For specific streets, feet roads, landmarks, or directional West/East queries, try ArcGIS street index first
+  // (Nominatim maps "Bhayandar West" onto Bank of India New Golden Nest in Bhayandar East!)
+  const hasStreetOrDirection = /\b(road|feet|ft|marg|street|lane|west|east|tower|hotel|mall|sector|phase)\b/i.test(
+    cleaned
+  );
+  if (hasStreetOrDirection) {
+    const withoutCity = cleaned.replace(new RegExp(`\\b${city}\\b`, "gi"), "").trim();
+    const arcStreetHit =
+      (await tryArcGisSingleLine(`${cleaned}, ${state}, India`, 86)) ||
+      (withoutCity ? await tryArcGisSingleLine(`${withoutCity}, ${state}, India`, 86) : null);
+    if (arcStreetHit) {
+      return { point: arcStreetHit, live: true };
+    }
+  }
 
   // Avoid sending bare outer-district suburbs with ", Mumbai" only; try city first, then state/country fallback
   let nomHit = await tryNominatim(
@@ -449,33 +498,9 @@ export async function geocodeIndianPlace(
     };
   }
 
-  // Zero-rate-limit fallback via ArcGIS World Geocoder bounded near city anchor
-  const arcUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&SingleLine=${encodeURIComponent(
-    `${cleaned}, ${city}, India`
-  )}&location=${anchor.lng},${anchor.lat}&distance=85000&maxLocations=3&outFields=Match_addr,PlaceName,City,Region`;
-  const arcData = await fetchJsonWithTimeout<{
-    candidates?: Array<{
-      address?: string;
-      score?: number;
-      location?: { x: number; y: number };
-      attributes?: { Match_addr?: string; PlaceName?: string };
-    }>;
-  }>(arcUrl, 3600);
-  if (arcData?.candidates && arcData.candidates.length > 0) {
-    for (const c of arcData.candidates) {
-      const lat = c.location?.y;
-      const lng = c.location?.x;
-      if (typeof lat !== "number" || typeof lng !== "number") continue;
-      if ((c.score ?? 0) < 70) continue;
-      const dist = haversineKm({ lat, lng, label: "" }, { lat: anchor.lat, lng: anchor.lng, label: "" });
-      if (dist <= 95) {
-        const lbl = c.attributes?.PlaceName || c.address?.split(",").slice(0, 2).join(", ") || cleaned;
-        return {
-          point: { lat, lng, label: lbl },
-          live: true,
-        };
-      }
-    }
+  const arcFallback = await tryArcGisSingleLine(`${cleaned}, ${city}, India`, 70);
+  if (arcFallback) {
+    return { point: arcFallback, live: true };
   }
 
   if (hubMatch) {
