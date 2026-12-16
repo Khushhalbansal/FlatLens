@@ -38,6 +38,17 @@ test("price parser keeps label-before-number order accurate", async () => {
   assert.equal(p3.maintenanceIncluded, true);
   assert.equal(p3.maintenance, 0);
   assert.equal(p3.deposit, 100000);
+
+  // Never confuse 99acres per-sqft rate ("₹14,350 per sq ft") with monthly rent ("demanding 53,000")
+  const p4 = await parseListingInput({
+    listingInput: "Casa Gopalan Whitefield",
+    listingText:
+      "At ₹14,350 per sq ft for flats. We are demanding 53,000 for this unmatched 2 BHK flat. ₹2L deposit.",
+    workplace: "",
+    city: "Bengaluru",
+  });
+  assert.equal(p4.advertisedRent, 53000);
+  assert.equal(p4.deposit, 200000);
 });
 
 test("CSV parser handles quoted commas and caps bulk rows at 12", () => {

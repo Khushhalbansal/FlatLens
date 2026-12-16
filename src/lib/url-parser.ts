@@ -181,10 +181,12 @@ function extractMoneySignals(text: string): {
   let rent: number | undefined;
   const rawRentMatches = Array.from(
     working.matchAll(
-      /(?:\b(?:rent|price|asking)\b\s*[:=|\-\n\s]*(?:₹|rs\.?|inr)?|(?:₹|rs\.?)\s*|for-rs-)(\d[\d,.]*)(?!\s*(?:bhk|rk|bath|bed|bedroom|photos|pics|km|min|floor|sqft|sq))(?:\s*(k|lac|lakh|lakhs|l)\b)?/gi
+      /(?:\b(?:rent|price|asking|demanding)\b\s*(?:is|of|at|:|=|\-|\n|\s)*(?:₹|rs\.?|inr)?|(?:₹|rs\.?)\s*|for-rs-)(\d[\d,.]*)(?!\s*(?:bhk|rk|bath|bed|bedroom|photos|pics|km|min|floor|sqft|sq|per\s*sq|\/\s*sq|psf))(?:\s*(k|lac|lakh|lakhs|l)\b)?/gi
     )
   );
   for (const rm of rawRentMatches) {
+    const after = working.slice((rm.index ?? 0) + rm[0].length, (rm.index ?? 0) + rm[0].length + 18);
+    if (/^\s*(?:per|\/)\s*(?:sq|psf)|^\s*sq\.?\s*ft\b/i.test(after)) continue;
     const candidate = parseIndianMoney(rm[1], rm[2]);
     if (candidate !== undefined && candidate >= 2500 && candidate <= 2_000_000) {
       rent = candidate;
@@ -342,23 +344,36 @@ function extractStructuredFromMarkdown(md: string): {
         .trim()
     : "";
 
+  const findSafeRupeeRent = () => {
+    const rsMatches = md.matchAll(
+      /(?:(?:₹|rs\.?)\s*|\bdemanding\s+(?:₹|rs\.?)?\s*)([\d,]{4,9})(?:\s*(?:\/|\s*per\s*)?\s*(?:mo|month|pm))?/gi
+    );
+    for (const m of rsMatches) {
+      const after = md.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 18);
+      if (/^\s*(?:per|\/)\s*(?:sq|psf)|^\s*sq\.?\s*ft\b/i.test(after)) continue;
+      return m;
+    }
+    return null;
+  };
+
   const rentM =
     md.match(/(?:^|\n|\|)\s*Rent\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)(?!\s*(?:bhk|rk|bath|bed))(?:\s*(k|lac|lakh|lakhs|l)\b)?/i) ||
     md.match(/\|\s*verified\s*\|\s*(?:₹|rs\.?)?\s*([\d,]{4,9})/i) ||
     md.match(/total monthly rent is Rs\.?\s*([\d,]{4,9})/i) ||
-    md.match(/(?:₹|rs\.?)\s*([\d,]{4,9})(?:\s*(?:\/|\s*per\s*)?\s*(?:mo|month|pm))?/i);
+    findSafeRupeeRent();
 
   const depM =
-    md.match(/(?:Security\s*Deposit|Deposit)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)(?:\s*(k|lac|lakh|lakhs|l)\b)?/i) ||
-    md.match(/security deposit payable is Rs\.?\s*(\d[\d,.]*)(?:\s*(k|lac|lakh|lakhs|l)\b)?/i);
+    md.match(/(?:Security\s*Deposit|Deposit)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)(?:\s*(k|lac|lakh|lakhs|l|cr)\b)?/i) ||
+    md.match(/security deposit payable is Rs\.?\s*(\d[\d,.]*)(?:\s*(k|lac|lakh|lakhs|l|cr)\b)?/i) ||
+    md.match(/(?:₹|rs\.?)\s*(\d[\d,.]*)\s*(k|lac|lakh|lakhs|l|cr)\b\s*(?:security\s*)?dep(?:osit)?\b/i);
 
   const maintM =
     md.match(/(?:Monthly\s*Maintenance|Maintenance)\s*[\n|:]+\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)(?:\s*(k|lac|lakh|lakhs|l)\b)?/i) ||
     md.match(/\|\s*Maintenance\s*\|\s*(?:₹|rs\.?)?\s*(\d[\d,.]*)(?:\s*(k|lac|lakh|lakhs|l)\b)?/i);
 
   const sqftM =
-    md.match(/(?:Super\s*(?:Built[\s-]*up)?\s*Area|Built[\s-]*up\s*Area)\s*[\n|:]+\s*(\d{3,4})\s*sq/i) ||
-    md.match(/#\s*[1-5]\s*BHK[^\n]*?(\d{3,4})\s*sq\.?\s*ft/i);
+    md.match(/(?:Super\s*(?:Built[\s-]*up)?\s*Area|Built[\s-]*up\s*Area)\s*[\n|:]+\s*([\d,]{3,5})\s*sq/i) ||
+    md.match(/#\s*[1-5]\s*BHK[^\n]*?([\d,]{3,5})\s*sq\.?\s*ft/i);
 
   const brokPipeM = md.match(/\|\s*Brokerage\s*\|\s*(?:₹|rs\.?)?\s*([\d,]{3,9})/i);
   const rawParsedRent = rentM ? parseIndianMoney(rentM[1], rentM[2]) : undefined;
@@ -381,7 +396,7 @@ function extractStructuredFromMarkdown(md: string): {
     structuredRent: parsedRent,
     structuredDeposit: depM ? parseIndianMoney(depM[1], depM[2]) : undefined,
     structuredMaint: maintM ? parseIndianMoney(maintM[1], maintM[2]) : undefined,
-    structuredSqFt: sqftM ? Number.parseInt(sqftM[1], 10) : undefined,
+    structuredSqFt: sqftM ? Number.parseInt(sqftM[1].replace(/,/g, ""), 10) : undefined,
     structuredBrokerageMonths,
   };
 }
@@ -431,7 +446,11 @@ function extractEmbeddedPortalMeta(html: string, hostname: string, rawPath = "")
   }
 
   const isCorpNoise = (val?: string) =>
-    Boolean(val && /magicbricks|times centre|film city|realty services|nobroker\.in|99acres|housing\.com|info edge/i.test(val));
+    Boolean(
+      val &&
+        (/magicbricks|times centre|film city|realty services|nobroker\.in|99acres|housing\.com|info edge/i.test(val) ||
+          /^\d+_[A-Z_]+$/i.test(val.trim()))
+    );
 
   const grabJsonStr = (key: string) => {
     const m = html.match(new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]{2,140})"`, "i"));
@@ -439,8 +458,8 @@ function extractEmbeddedPortalMeta(html: string, hostname: string, rawPath = "")
     return v && !isCorpNoise(v) ? v : undefined;
   };
   const grabJsonNum = (key: string) => {
-    const m = html.match(new RegExp(`"${key}"\\s*:\\s*(\\d{3,9})`, "i"));
-    return m ? Number.parseInt(m[1], 10) : undefined;
+    const m = html.match(new RegExp(`"${key}"\\s*:\\s*"?([\\d,]{3,9})"?`, "i"));
+    return m ? Number.parseInt(m[1].replace(/,/g, ""), 10) : undefined;
   };
 
   // Also check Housing.com "coords":[lat,lng] & 99acres/Housing locality keys
@@ -457,7 +476,12 @@ function extractEmbeddedPortalMeta(html: string, hostname: string, rawPath = "")
 
   const street = grabJsonStr("street") || grabJsonStr("streetAddress") || grabJsonStr("formattedAddress");
   const society = grabJsonStr("society") || grabJsonStr("buildingName") || grabJsonStr("SOCIETY_NAME") || grabJsonStr("projectName");
-  const locality = grabJsonStr("locality") || grabJsonStr("subLocality") || grabJsonStr("LOCALITY_NAME") || grabJsonStr("localityName");
+  const locality =
+    grabJsonStr("localityName") ||
+    grabJsonStr("LOCALITY_NAME") ||
+    grabJsonStr("subLocality") ||
+    grabJsonStr("locality") ||
+    grabJsonStr("addressLocality");
   const ownerDesc = grabJsonStr("description") || grabJsonStr("propertyDesc") || grabJsonStr("PROPERTY_DESC");
 
   const maintBoolMatch = html.match(/"maintenance"\s*:\s*(true|false)/i);
@@ -476,7 +500,7 @@ function extractEmbeddedPortalMeta(html: string, hostname: string, rawPath = "")
 
   const imageUrls: string[] = [];
   const imgMatches = html.matchAll(
-    /https:\/\/(?:images|assets|img|mediacdn|housing-images|is1-\d+\.housingcdn|cdn\.nobroker|img\.staticmb|imagecdn\.99acres)[^"'\s<>)]+\.(?:jpg|jpeg|png|webp)(?:\?[^"'\s<>)]*)?/gi
+    /https:\/\/(?:images|assets|img|mediacdn|housing-images|is1-\d+\.housingcdn|cdn\.nobroker|img\.staticmb|imagecdn\.99acres|newprojects\.99acres)[^"'\s<>)]+\.(?:jpg|jpeg|png|webp)(?:\?[^"'\s<>)]*)?/gi
   );
   const seenImgs = new Set<string>();
   for (const m of imgMatches) {
@@ -489,20 +513,39 @@ function extractEmbeddedPortalMeta(html: string, hostname: string, rawPath = "")
     }
   }
 
+  const rentCandidate =
+    grabJsonNum("rent") ??
+    grabJsonNum("PRICE") ??
+    grabJsonNum("Min_Price") ??
+    grabJsonNum("displayPrice");
+  const validStructuredRent =
+    rentCandidate !== undefined && rentCandidate >= 2500 && rentCandidate <= 2_000_000
+      ? rentCandidate
+      : undefined;
+  const rawBrok = grabJsonNum("Brokerage");
+  const structuredBrokerageMonths =
+    rawBrok !== undefined && validStructuredRent
+      ? Math.round((rawBrok / validStructuredRent) * 10) / 10
+      : undefined;
+
   return {
     ogTitle: titleMatch?.[1]?.trim(),
     ogDescription: [descMatch?.[1]?.trim(), ownerDesc].filter(Boolean).join(" ").trim(),
     exactCoords: suppressRoughGeo ? undefined : exactCoords,
     structuredLocation,
-    structuredRent: grabJsonNum("rent") ?? grabJsonNum("PRICE") ?? grabJsonNum("displayPrice"),
+    structuredRent: validStructuredRent,
     structuredDeposit: grabJsonNum("deposit") ?? grabJsonNum("securityDeposit") ?? grabJsonNum("DEPOSIT"),
-    structuredMaint: grabJsonNum("maintenanceAmount") ?? grabJsonNum("maintenanceCharges"),
+    structuredMaint:
+      grabJsonNum("maintenanceAmount") ??
+      grabJsonNum("maintenanceCharges") ??
+      grabJsonNum("Maintanance_Charges"),
     structuredMaintFlag,
     structuredSqFt:
       grabJsonNum("propertySize") ??
       grabJsonNum("BUILTUP_AREA") ??
       grabJsonNum("SUPER_AREA") ??
       grabJsonNum("builtUpArea"),
+    structuredBrokerageMonths,
     imageUrls: imageUrls.length > 0 ? imageUrls : undefined,
   };
 }
@@ -551,88 +594,108 @@ async function fetchSafeListingOgMeta(urlObj: URL): Promise<SafeListingMeta> {
     // Fall back to Firecrawl v2 below when portals block direct datacenter fetches (e.g. MagicBricks/Housing/99acres)
   }
 
-  // 2. Firecrawl v2 fallback for WAF/Cloudflare/JS-gated portals
+  // 2. Firecrawl v2 fallback for WAF/Cloudflare/JS-gated portals (skip known CAPTCHA-gated /v2/scrape on 99acres)
   const firecrawlKey = process.env.FIRECRAWL_API_KEY;
+  const bareHost = hostLower.replace(/^www\./, "");
   if (firecrawlKey) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6500);
-      const fcRes = await fetch("https://api.firecrawl.dev/v2/scrape", {
-        method: "POST",
-        signal: controller.signal,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${firecrawlKey}`,
-        },
-        body: JSON.stringify({
-          url: urlObj.toString(),
-          formats: ["markdown"],
-          onlyMainContent: true,
-        }),
-      });
-      clearTimeout(timer);
-      if (fcRes.ok) {
-        const fcData = (await fcRes.json()) as {
-          data?: { metadata?: { title?: string; description?: string }; markdown?: string };
-        };
-        const fullMd = fcData.data?.markdown || "";
-        const fcTitle = fcData.data?.metadata?.title?.trim();
-        const isCaptchaMd =
-          /complete the captcha|security checkup|verify you are human/i.test(fullMd) ||
-          (fcTitle && WAF_BLOCK_TITLE_RE.test(fcTitle));
-        if (!isCaptchaMd) {
-          const mdParsed = extractStructuredFromMarkdown(fullMd);
-          const mdImgs = [
-            ...new Set(
-              [...fullMd.matchAll(/https:\/\/[^\s)"'<>]+\.(?:jpg|jpeg|png|webp)(?:\?[^\s)"'<>]*)?/gi)]
-                .map((m) => m[0])
-                .filter((u) => !/logo|icon|avatar|badge|banner|favicon|sprite/i.test(u))
-            ),
-          ].slice(0, 6);
-          const mdExcerpt = fullMd.slice(0, 3200);
-          if (mdExcerpt || fcTitle) {
-            return {
-              ogTitle: fcTitle,
-              ogDescription: [fcData.data?.metadata?.description, mdExcerpt].filter(Boolean).join(" ").trim(),
-              imageUrls: mdImgs.length > 0 ? mdImgs : undefined,
-              ...mdParsed,
-            };
+    if (!bareHost.includes("99acres.com")) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6500);
+        const fcRes = await fetch("https://api.firecrawl.dev/v2/scrape", {
+          method: "POST",
+          signal: controller.signal,
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${firecrawlKey}`,
+          },
+          body: JSON.stringify({
+            url: urlObj.toString(),
+            formats: ["markdown"],
+            onlyMainContent: true,
+          }),
+        });
+        clearTimeout(timer);
+        if (fcRes.ok) {
+          const fcData = (await fcRes.json()) as {
+            data?: { metadata?: { title?: string; description?: string }; markdown?: string };
+          };
+          const fullMd = fcData.data?.markdown || "";
+          const fcTitle = fcData.data?.metadata?.title?.trim();
+          const isCaptchaMd =
+            /complete the captcha|security checkup|verify you are human/i.test(fullMd) ||
+            (fcTitle && WAF_BLOCK_TITLE_RE.test(fcTitle));
+          if (!isCaptchaMd) {
+            const mdParsed = extractStructuredFromMarkdown(fullMd);
+            const mdImgs = [
+              ...new Set(
+                [...fullMd.matchAll(/https:\/\/[^\s)"'<>]+\.(?:jpg|jpeg|png|webp)(?:\?[^\s)"'<>]*)?/gi)]
+                  .map((m) => m[0])
+                  .filter((u) => !/logo|icon|avatar|badge|banner|favicon|sprite/i.test(u))
+              ),
+            ].slice(0, 6);
+            const mdExcerpt = fullMd.slice(0, 3200);
+            if (mdExcerpt || fcTitle) {
+              return {
+                ogTitle: fcTitle,
+                ogDescription: [fcData.data?.metadata?.description, mdExcerpt].filter(Boolean).join(" ").trim(),
+                imageUrls: mdImgs.length > 0 ? mdImgs : undefined,
+                ...mdParsed,
+              };
+            }
           }
         }
+      } catch {
+        // Fall through to search rescue below
       }
-    } catch {
-      // Fall through to search rescue below
     }
 
-    // 3. Firecrawl v2/search rescue when portal CAPTCHA blocks scraping (e.g. 99acres spid lookup)
+    // 3. Firecrawl v2/search rescue using bare domain + listing ID (merges matching SPID snippets across Google results)
     try {
       const idMatch = urlObj.href.match(/(?:spid-|id=)([A-Za-z0-9]+)/i);
-      const searchQ = idMatch?.[1]
-        ? `site:${hostLower} ${idMatch[1]}`
-        : `site:${hostLower} ${urlObj.pathname.split("/").filter(Boolean).slice(-1)[0]?.replace(/-/g, " ") || ""}`;
-      const sRes = await fetch("https://api.firecrawl.dev/v2/search", {
-        method: "POST",
-        signal: AbortSignal.timeout(4500),
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${firecrawlKey}`,
-        },
-        body: JSON.stringify({ query: searchQ, limit: 2 }),
-      });
-      if (sRes.ok) {
-        const sJson = (await sRes.json()) as {
-          data?: { web?: Array<{ title?: string; description?: string }> };
+      const listingId = idMatch?.[1];
+      const queries = listingId
+        ? [`site:${bareHost} ${listingId}`, `${bareHost.split(".")[0]} ${listingId} rent`]
+        : [`site:${bareHost} ${urlObj.pathname.split("/").filter(Boolean).slice(-1)[0]?.replace(/-/g, " ") || ""}`];
+
+      const searchResponses = await Promise.all(
+        queries.map(async (q) => {
+          try {
+            const sRes = await fetch("https://api.firecrawl.dev/v2/search", {
+              method: "POST",
+              signal: AbortSignal.timeout(4800),
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${firecrawlKey}`,
+              },
+              body: JSON.stringify({ query: q, limit: 3 }),
+            });
+            if (!sRes.ok) return [];
+            const sJson = (await sRes.json()) as {
+              data?: { web?: Array<{ url?: string; title?: string; description?: string }> };
+            };
+            return sJson.data?.web || [];
+          } catch {
+            return [];
+          }
+        })
+      );
+
+      const allHits = searchResponses.flat();
+      const matchingHits = listingId
+        ? allHits.filter((h) => h.url && h.url.toLowerCase().includes(listingId.toLowerCase()))
+        : allHits.slice(0, 1);
+
+      if (matchingHits.length > 0) {
+        const mergedTitle = matchingHits.find((h) => h.title)?.title?.trim();
+        const mergedDesc = [...new Set(matchingHits.map((h) => h.description?.trim()).filter(Boolean))].join(" · ");
+        const combinedSnippet = `${mergedTitle || ""} ${mergedDesc}`.trim();
+        const mdParsed = extractStructuredFromMarkdown(combinedSnippet);
+        return {
+          ogTitle: mergedTitle,
+          ogDescription: mergedDesc,
+          ...mdParsed,
         };
-        const hit = sJson.data?.web?.[0];
-        if (hit) {
-          const snippet = `${hit.title || ""} ${hit.description || ""}`.trim();
-          const mdParsed = extractStructuredFromMarkdown(snippet);
-          return {
-            ogTitle: hit.title?.trim(),
-            ogDescription: hit.description?.trim(),
-            ...mdParsed,
-          };
-        }
       }
     } catch {
       // Ignore search timeout

@@ -85,7 +85,7 @@ function assert(cond, msg) {
   assert(t4.report.monthlyCost.peakCommuteMonthly > 0, "T4 commute monthly cost added when workplace entered");
   console.log("PASS T4 (Pin Override & Real Commute):", t4.report.propertyPoint, "commute=", t4.report.commute.peakMinutes + "m");
 
-  // 5. Multi-portal live coverage: 99acres Whitefield (no Duravani drift / no rent=2), Housing Gachibowli, MagicBricks Gurgaon
+  // 5. Multi-portal live coverage: 99acres Whitefield + Casa Gopalan, Housing Gachibowli
   const ac99Url =
     "https://www.99acres.com/2-bhk-bedroom-apartment-flat-for-rent-in-whitefield-bangalore-east-1390-sqft-r1-spid-F94088488";
   const t5 = await audit({ listingInput: ac99Url, workplace: "", city: "Bengaluru" });
@@ -93,12 +93,19 @@ function assert(cond, msg) {
   const distWf = haversineKm(t5.report.propertyPoint.lat, t5.report.propertyPoint.lng, 12.9698, 77.75);
   assert(distWf <= 2.0, `T5 99acres Whitefield drifted ${distWf.toFixed(2)}km (${t5.report.locality})`);
   assert(
-    t5.report.monthlyCost.advertisedRent === 0 || t5.report.monthlyCost.advertisedRent >= 2500,
+    t5.report.monthlyCost.advertisedRent === 55000 || t5.report.monthlyCost.advertisedRent >= 2500,
     `T5 invalid rent parsed: ${t5.report.monthlyCost.advertisedRent}`
   );
   assert(t5.report.areaSqFt === 1390, `T5 expected 1390 sqft got ${t5.report.areaSqFt}`);
   assert(t5.report.telemetry.nearbyParkCount >= 2, `T5 expected parks >= 2 got ${t5.report.telemetry.nearbyParkCount}`);
-  console.log("PASS T5 (99acres Whitefield & No BHK-as-Rent):", distWf.toFixed(2) + "km", "rent=", t5.report.monthlyCost.advertisedRent);
+  console.log("PASS T5 (99acres Whitefield):", distWf.toFixed(2) + "km", "rent=", t5.report.monthlyCost.advertisedRent);
+
+  const ac99CasaUrl =
+    "https://www.99acres.com/2-bhk-bedroom-apartment-flat-for-rent-in-casa-gopalan-whitefield-bangalore-east-1390-sqft-spid-A95944908";
+  const t5b = await audit({ listingInput: ac99CasaUrl, workplace: "", city: "Bengaluru" });
+  assert(t5b.status === 200 && t5b.report, "T5b HTTP 200");
+  assert(t5b.report.monthlyCost.advertisedRent === 53000, `T5b Casa Gopalan expected rent 53000 got ${t5b.report.monthlyCost.advertisedRent}`);
+  console.log("PASS T5b (99acres Casa Gopalan & No Per-Sqft Confusion):", t5b.report.locality, "rent=", t5b.report.monthlyCost.advertisedRent);
 
   const housingUrl =
     "https://housing.com/rent/21512474-1230-sqft-2-bhk-apartment-on-rent-in-gachibowli-hyderabad";
