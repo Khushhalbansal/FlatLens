@@ -13,6 +13,7 @@ interface NeighborhoodMapProps {
   showFloodOverlay?: boolean;
   allowPinClick?: boolean;
   onRelocatePin?: (lat: number, lng: number) => void;
+  activePoiFilter?: string | null;
   heightClass?: string;
   heightPx?: number;
 }
@@ -30,14 +31,19 @@ const POI_STYLE: Record<
   string,
   { color: string; tag: string }
 > = {
-  metro: { color: "#0F172A", tag: "RAIL / METRO" },
+  railway: { color: "#0F172A", tag: "RAILWAY STATION" },
+  metro: { color: "#0284C7", tag: "METRO STATION" },
   bus: { color: "#0369A1", tag: "BUS STOP" },
   mall: { color: "#C026D3", tag: "SHOPPING MALL" },
+  shopping_center: { color: "#9333EA", tag: "SHOPPING CENTER" },
   market: { color: "#EA580C", tag: "LOCAL MARKET" },
-  supermarket: { color: "#D97706", tag: "SUPERMARKET" },
+  supermarket: { color: "#D97706", tag: "DMART / SUPERMARKET" },
   hospital: { color: "#DC2626", tag: "HOSPITAL" },
   pharmacy: { color: "#E11D48", tag: "PHARMACY" },
   school: { color: "#7C3AED", tag: "SCHOOL" },
+  coaching: { color: "#64748B", tag: "COACHING / TUITION" },
+  college: { color: "#4F46E5", tag: "COLLEGE" },
+  police: { color: "#1D4ED8", tag: "POLICE / CHOWKI" },
   park: { color: "#059669", tag: "PARK" },
 };
 
@@ -50,6 +56,7 @@ export default function NeighborhoodMap({
   showFloodOverlay = false,
   allowPinClick = false,
   onRelocatePin,
+  activePoiFilter = null,
   heightClass = "h-64",
   heightPx = 270,
 }: NeighborhoodMapProps) {
@@ -222,18 +229,26 @@ export default function NeighborhoodMap({
           .addTo(group);
       }
 
-      for (const poi of telemetry.pois.slice(0, 20)) {
+      const filteredPois = activePoiFilter
+        ? telemetry.pois.filter((poi) => {
+            if (activePoiFilter === "transit") return poi.category === "railway" || poi.category === "metro";
+            return poi.category === activePoiFilter;
+          })
+        : telemetry.pois.slice(0, 36);
+
+      for (const poi of filteredPois.slice(0, 45)) {
         const meta = POI_STYLE[poi.category] || { color: "#64748B", tag: poi.category.toUpperCase() };
         const walkLabel = poi.walkMinutes ? ` · ${poi.walkMinutes}m walk` : "";
+        const subLabel = poi.subType ? ` (${escapeHtml(poi.subType)})` : "";
         L.circleMarker([poi.lat, poi.lng], {
-          radius: poi.category === "metro" ? 6 : 5,
+          radius: poi.category === "railway" || poi.category === "metro" ? 7 : 5,
           color: "#FFFFFF",
           fillColor: meta.color,
           fillOpacity: 0.92,
           weight: 1.5,
         })
           .bindPopup(
-            `<strong>${escapeHtml(poi.name)}</strong><br/>${escapeHtml(meta.tag)} · ${(
+            `<strong>${escapeHtml(poi.name)}</strong><br/>${escapeHtml(meta.tag)}${subLabel} · ${(
               poi.distanceMeters / 1000
             ).toFixed(2)} km${walkLabel}`
           )
@@ -297,7 +312,7 @@ export default function NeighborhoodMap({
     } else if (boundsPoints.length === 1) {
       map.setView(boundsPoints[0], 14);
     }
-  }, [report, bulkReports, selectedBulkId, cityCenter, showFloodOverlay, onSelectBulk]);
+  }, [report, bulkReports, selectedBulkId, cityCenter, showFloodOverlay, activePoiFilter, onSelectBulk]);
 
   useEffect(() => {
     const map = mapRef.current;

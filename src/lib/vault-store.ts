@@ -196,6 +196,57 @@ export async function findLocalityAdvisory(
   };
 }
 
+export async function findNearbyAreaHazards(
+  locality: string,
+  city: CityName,
+  excludeSocietyId?: string
+): Promise<AuditReport["nearbyAreaHazards"]> {
+  const list = await readVaultSocieties();
+  const q = locality.toLowerCase();
+  const ignoredTokens = new Set([
+    "road", "street", "west", "east", "north", "south", "phase", "sector", "nagar",
+    "layout", "colony", "mumbai", "delhi", "bengaluru", "hyderabad", "pune", "extension", "thane",
+  ]);
+  const matches = list.filter((s) => {
+    if (s.city !== city) return false;
+    if (excludeSocietyId && s.id === excludeSocietyId) return false;
+    const tokens = s.locality
+      .toLowerCase()
+      .split(/[/,\s]+/)
+      .filter((w) => w.length > 3 && !ignoredTokens.has(w));
+    return tokens.some((w) => q.includes(w));
+  });
+
+  if (matches.length === 0) return null;
+
+  const moldReportCount = matches.reduce((sum, s) => sum + s.moldReports, 0);
+  const avgTankerMonths =
+    Math.round((matches.reduce((sum, s) => sum + s.waterTankerMonthsPerYear, 0) / matches.length) * 10) / 10;
+  const avgDepositReturnPct = Math.round(
+    matches.reduce((sum, s) => sum + s.avgDepositReturnPct, 0) / matches.length
+  );
+
+  const topWarnings: string[] = [];
+  if (moldReportCount > 0) {
+    topWarnings.push(`${moldReportCount} mold/seepage report(s) logged in nearby buildings`);
+  }
+  if (avgTankerMonths >= 2) {
+    topWarnings.push(`Avg ${avgTankerMonths} mo/yr water tanker dependency in area`);
+  }
+  if (avgDepositReturnPct < 80) {
+    topWarnings.push(`Avg deposit return in nearby societies is ${avgDepositReturnPct}%`);
+  }
+
+  return {
+    areaName: matches[0].locality,
+    trackedBuildings: matches.length,
+    moldReportCount,
+    avgTankerMonths,
+    avgDepositReturnPct,
+    topWarnings,
+  };
+}
+
 export interface NewSocietyReportInput {
   societyName: string;
   locality: string;

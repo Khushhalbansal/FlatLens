@@ -153,6 +153,17 @@ export function analyzeBrokerClickbaitAndCosts(
       detail: telemetry.floodReason,
     });
   }
+  if (telemetry.dampnessRisk === "High" && !societyHistory?.moldReports) {
+    flags.push({
+      id: "coastal-dampness-risk",
+      category: "ENV_HAZARD",
+      severity: "medium",
+      title: "High Coastal Humidity / Monsoon Seepage Risk",
+      detail:
+        telemetry.dampnessReason ||
+        "High ambient moisture + low terrain increases wall dampness & mold risk. Inspect wardrobe backs, bathroom ceilings, and window frames.",
+    });
+  }
   if (telemetry.aqi !== null && telemetry.aqi > 150) {
     flags.push({
       id: "poor-aqi",

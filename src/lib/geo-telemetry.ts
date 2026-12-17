@@ -1,9 +1,11 @@
+import { classifyIndianPoi, deduplicatePois } from "./poi-classifier";
 import type {
   CityName,
   CommuteReality,
   GeoPoint,
   LocationConfidence,
   NearbyPOI,
+  POICategory,
   TelemetrySnapshot,
 } from "./types";
 
@@ -91,10 +93,12 @@ const REGIONAL_POIS: NearbyPOI[] = [
   { id: "fb-manipal-wf", name: "Manipal Hospital Whitefield", category: "hospital", distanceMeters: 0, lat: 12.9847, lng: 77.7289 },
   { id: "fb-manipal-or", name: "Manipal Hospital Old Airport Rd", category: "hospital", distanceMeters: 0, lat: 12.9585, lng: 77.6491 },
   { id: "fb-sakra", name: "Sakra World Hospital", category: "hospital", distanceMeters: 0, lat: 12.9277, lng: 77.6801 },
-  { id: "fb-bhayandar-r", name: "Bhayandar Railway Station (Western Line)", category: "metro", distanceMeters: 0, lat: 19.3114, lng: 72.8527 },
-  { id: "fb-miraroad-r", name: "Mira Road Railway Station", category: "metro", distanceMeters: 0, lat: 19.281, lng: 72.856 },
-  { id: "fb-bhaktivedanta-h", name: "Bhaktivedanta Hospital Mira Road", category: "hospital", distanceMeters: 0, lat: 19.2846, lng: 72.8755 },
-  { id: "fb-maxus-m", name: "D-Mart / Maxus Mall Bhayandar West", category: "supermarket", distanceMeters: 0, lat: 19.3029, lng: 72.8439 },
+  { id: "fb-bhayandar-r", name: "Bhayandar Railway Station (Western Line)", category: "railway", subType: "Railway Station", distanceMeters: 0, lat: 19.3114, lng: 72.8527 },
+  { id: "fb-miraroad-r", name: "Mira Road Railway Station", category: "railway", subType: "Railway Station", distanceMeters: 0, lat: 19.281, lng: 72.856 },
+  { id: "fb-bhaktivedanta-h", name: "Bhaktivedanta Hospital Mira Road", category: "hospital", subType: "Hospital", distanceMeters: 0, lat: 19.2846, lng: 72.8755 },
+  { id: "fb-maxus-mall", name: "Maxus Mall Bhayandar West", category: "mall", subType: "Shopping Mall", distanceMeters: 0, lat: 19.3029, lng: 72.8439 },
+  { id: "fb-dmart-bhayandar", name: "DMart Bhayandar West", category: "supermarket", subType: "DMart / Chain Supermarket", distanceMeters: 0, lat: 19.2974, lng: 72.8454 },
+  { id: "fb-nazareth-sch", name: "Our Lady of Nazareth High School", category: "school", subType: "High School (K-10 / K-12)", distanceMeters: 0, lat: 19.3022, lng: 72.8471 },
   { id: "fb-tunga-h", name: "Wockhardt / Tunga Hospital Mira-Bhayandar", category: "hospital", distanceMeters: 0, lat: 19.2869, lng: 72.8691 },
   { id: "fb-hiranandani-h", name: "Dr. L H Hiranandani Hospital", category: "hospital", distanceMeters: 0, lat: 19.1207, lng: 72.9173 },
   { id: "fb-sevenhills-h", name: "SevenHills Hospital Andheri", category: "hospital", distanceMeters: 0, lat: 19.1181, lng: 72.8781 },
@@ -177,10 +181,13 @@ async function fetchGoogleNearbyPlaces(
   const mapGoogleTypes = (
     primary: string | undefined,
     types: string[] = []
-  ): NearbyPOI["category"] | null => {
+  ): POICategory | null => {
     const all = [primary || "", ...types].map((t) => t.toLowerCase());
-    if (all.some((t) => t === "subway_station" || t === "train_station" || t === "transit_station" || t === "light_rail_station")) {
+    if (all.some((t) => t === "subway_station" || t === "light_rail_station")) {
       return "metro";
+    }
+    if (all.some((t) => t === "train_station" || t === "transit_station")) {
+      return "railway";
     }
     if (all.some((t) => t === "bus_station" || t === "bus_stop")) return "bus";
     if (all.some((t) => t === "shopping_mall")) return "mall";
@@ -190,9 +197,11 @@ async function fetchGoogleNearbyPlaces(
     }
     if (all.some((t) => t === "hospital")) return "hospital";
     if (all.some((t) => t === "pharmacy" || t === "drugstore")) return "pharmacy";
-    if (all.some((t) => t === "school" || t === "university" || t === "primary_school" || t === "secondary_school")) {
+    if (all.some((t) => t === "school" || t === "primary_school" || t === "secondary_school" || t === "preschool")) {
       return "school";
     }
+    if (all.some((t) => t === "university")) return "college";
+    if (all.some((t) => t === "police")) return "police";
     if (all.some((t) => t === "park")) return "park";
     return null;
   };
@@ -235,20 +244,20 @@ async function fetchGoogleNearbyPlaces(
           const lng = p.location?.longitude;
           const name = p.displayName?.text?.trim();
           if (!name || typeof lat !== "number" || typeof lng !== "number") continue;
-          const category = mapGoogleTypes(p.primaryType, p.types);
-          if (!category) continue;
+          const rawCat = mapGoogleTypes(p.primaryType, p.types);
+          if (!rawCat) continue;
           const distanceMeters = Math.round(haversineKm(point, { lat, lng, label: "" }) * 1000);
-          results.push({
-            id: `gmaps-${category}-${p.id || Math.random().toString(36).slice(2, 7)}`,
+          const classified = classifyIndianPoi({
             name,
-            category,
-            distanceMeters,
-            walkMinutes: Math.max(1, Math.round(((distanceMeters / 1000) / 4.5) * 60)),
-            autoMinutes: Math.max(2, Math.round(((distanceMeters / 1000) / 18) * 60) + 1),
+            sourceCategory: rawCat,
+            rawCategoryHint: [p.primaryType || "", ...(p.types || [])].join(" "),
             lat,
             lng,
+            distanceMeters,
             googleMapsUrl: p.googleMapsUri || buildGoogleMapsPlaceUrl(name, lat, lng),
+            idPrefix: "gmaps",
           });
+          if (classified) results.push(classified);
         }
       } catch {
         // Ignore single group failure
@@ -874,8 +883,9 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     return cached.data;
   }
 
-  // 1. Live AQI + 5-point Elevation basin check via Open-Meteo (no key required)
+  // 1. Live AQI + Humidity/Precipitation + 5-point Elevation basin check via Open-Meteo (no key required)
   const aqiUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${point.lat.toFixed(4)}&longitude=${point.lng.toFixed(4)}&current=us_aqi,pm10,pm2_5`;
+  const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${point.lat.toFixed(4)}&longitude=${point.lng.toFixed(4)}&current=relative_humidity_2m,precipitation`;
   const elevLats = [
     point.lat,
     point.lat + 0.01,
@@ -896,16 +906,21 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     .join(",");
   const elevUrl = `https://api.open-meteo.com/v1/elevation?latitude=${elevLats}&longitude=${elevLngs}`;
 
-  // 2. Live nearby Metro/Rail/Bus/Malls/Markets/Supermarkets/Hospitals/Schools/Parks via ArcGIS (no burst 429s) + targeted Nominatim mall/market & reverse geocode
-  const dWide = 0.045;
-  const vbWide = `${(point.lng - dWide).toFixed(5)},${(point.lat + dWide).toFixed(5)},${(point.lng + dWide).toFixed(5)},${(point.lat - dWide).toFixed(5)}`;
+  // 2. Zero-Key Multi-Source Hyperlocal POI Pipeline: ArcGIS split-category + targeted brand queries + Nominatim + Photon OSM
+  const vbTight = `${(point.lng - 0.028).toFixed(5)},${(point.lat + 0.028).toFixed(5)},${(point.lng + 0.028).toFixed(5)},${(point.lat - 0.028).toFixed(5)}`;
   const arcRevUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?f=json&location=${point.lng.toFixed(5)},${point.lat.toFixed(5)}`;
   const nomRevUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${point.lat.toFixed(5)}&lon=${point.lng.toFixed(5)}&zoom=15&addressdetails=1`;
 
   interface ArcPoiCandidate {
     address?: string;
     location?: { x: number; y: number };
-    attributes?: { PlaceName?: string; Type?: string; Distance?: number };
+    attributes?: {
+      PlaceName?: string;
+      ShortLabel?: string;
+      Match_addr?: string;
+      Type?: string;
+      Distance?: number;
+    };
   }
 
   interface NomPoiRow {
@@ -920,23 +935,51 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     type?: string;
   }
 
-  const arcGroups: Array<{ cats: string; distance: number; max: number }> = [
-    { cats: "Train Station,Metro Station,Subway Station", distance: 5000, max: 10 },
-    { cats: "Shopping Center", distance: 3800, max: 8 },
-    { cats: "Supermarket,Department Store,Grocery", distance: 3600, max: 12 },
-    { cats: "Hospital,Medical Clinic", distance: 4200, max: 8 },
-    { cats: "Pharmacy", distance: 2200, max: 6 },
-    { cats: "Park,Garden", distance: 3500, max: 8 },
-    { cats: "School", distance: 2600, max: 8 },
+  interface PhotonResponse {
+    features?: Array<{
+      geometry?: { coordinates?: [number, number] };
+      properties?: {
+        osm_id?: number;
+        name?: string;
+        osm_key?: string;
+        osm_value?: string;
+      };
+    }>;
+  }
+
+  const arcGroups: Array<{ cats: string; distance: number; max: number; hint: POICategory }> = [
+    { cats: "Train Station", distance: 5500, max: 10, hint: "railway" },
+    { cats: "Metro Station,Subway Station", distance: 6000, max: 10, hint: "metro" },
+    { cats: "Bus Station,Bus Stop", distance: 2600, max: 12, hint: "bus" },
+    { cats: "Primary School,Secondary School,High School,College", distance: 3200, max: 24, hint: "school" },
+    { cats: "School", distance: 2800, max: 24, hint: "school" },
+    { cats: "Shopping Center", distance: 4000, max: 24, hint: "shopping_center" },
+    { cats: "Supermarket,Department Store", distance: 3800, max: 20, hint: "supermarket" },
+    { cats: "Hospital,Medical Clinic", distance: 4200, max: 14, hint: "hospital" },
+    { cats: "Pharmacy", distance: 2400, max: 10, hint: "pharmacy" },
+    { cats: "Park,Garden", distance: 3500, max: 12, hint: "park" },
+    { cats: "Police Station", distance: 2600, max: 8, hint: "police" },
   ];
 
-  const nomSupplements: Array<{ q: string; cat: NearbyPOI["category"]; allowedTypes: Set<string>; wide?: boolean }> = [
-    { q: "[railway=station]", cat: "metro", allowedTypes: new Set(["station", "halt", "subway", "subway_entrance"]), wide: true },
-    { q: "[highway=bus_stop]", cat: "bus", allowedTypes: new Set(["bus_stop", "bus_station", "platform"]) },
-    { q: "[shop=mall]", cat: "mall", allowedTypes: new Set(["mall", "department_store", "commercial", "retail"]), wide: true },
-    { q: "[shop=supermarket]", cat: "supermarket", allowedTypes: new Set(["supermarket", "convenience", "grocery"]) },
-    { q: "[amenity=marketplace]", cat: "market", allowedTypes: new Set(["marketplace", "market"]) },
-    { q: "[leisure=park]", cat: "park", allowedTypes: new Set(["park", "garden", "playground"]) },
+  const arcBrandQueries: Array<{ text: string; distance: number; max: number; hint: POICategory }> = [
+    { text: "DMart", distance: 5000, max: 5, hint: "supermarket" },
+    { text: "Reliance Smart", distance: 4500, max: 4, hint: "supermarket" },
+    { text: "Star Bazaar", distance: 4500, max: 4, hint: "supermarket" },
+  ];
+
+  const nomQueries: Array<{ q: string; cat: POICategory; viewbox: string; limit: number }> = [
+    { q: "[highway=bus_stop]", cat: "bus", viewbox: vbTight, limit: 12 },
+    { q: "[amenity=school]", cat: "school", viewbox: vbTight, limit: 15 },
+    { q: "[amenity=marketplace]", cat: "market", viewbox: vbTight, limit: 8 },
+  ];
+
+  const photonQueries: Array<{ q: string; osmTag?: string; maxKm: number }> = [
+    { q: "school", osmTag: "amenity:school", maxKm: 3.5 },
+    { q: "school", osmTag: "building:school", maxKm: 3.5 },
+    { q: "high school", maxKm: 3.2 },
+    { q: "dmart", maxKm: 5.0 },
+    { q: "mall", osmTag: "shop:mall", maxKm: 4.5 },
+    { q: "market", osmTag: "amenity:marketplace", maxKm: 3.5 },
   ];
 
   const googleKey = getGoogleMapsKey();
@@ -954,44 +997,74 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
       )
     : Promise.resolve(null);
 
-  const fetchArcAndNomFallback = async (): Promise<
-    [Array<{ candidates?: ArcPoiCandidate[] } | null>, Array<NomPoiRow[] | null>]
-  > => {
-    const arcRes = await Promise.all(
-      arcGroups.map((g) => {
-        const u = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&category=${encodeURIComponent(
-          g.cats
-        )}&location=${point.lng.toFixed(5)},${point.lat.toFixed(5)}&distance=${g.distance}&maxLocations=${g.max}&outFields=PlaceName,Type,Distance`;
-        return fetchJsonWithTimeout<{ candidates?: ArcPoiCandidate[] }>(u, 4200);
-      })
-    );
+  const fetchArcNomPhotonFallback = async (): Promise<{
+    arcRes: Array<{ candidates?: ArcPoiCandidate[] } | null>;
+    arcBrandRes: Array<{ candidates?: ArcPoiCandidate[] } | null>;
+    nomRes: Array<NomPoiRow[] | null>;
+    photonRes: Array<PhotonResponse | null>;
+  }> => {
+    const fetchArcGroup = (g: { cats: string; distance: number; max: number }) => {
+      const u = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&category=${encodeURIComponent(
+        g.cats
+      )}&location=${point.lng.toFixed(5)},${point.lat.toFixed(5)}&distance=${g.distance}&maxLocations=${g.max}&outFields=PlaceName,ShortLabel,Match_addr,Type,Distance`;
+      return fetchJsonWithTimeout<{ candidates?: ArcPoiCandidate[] }>(u, 4500);
+    };
 
-    // Only hit Nominatim selectively (max 2 queries) for categories ArcGIS doesn't cover well (bus stops, open street markets)
-    // to stay well within public Nominatim 1 req/s rate limits across concurrent users.
-    const arcStationCount = arcRes[0]?.candidates?.length ?? 0;
-    const selectiveIndices = [1, 4, ...(arcStationCount < 2 ? [0] : [])].slice(0, 2);
-    const nomRes: Array<NomPoiRow[] | null> = nomSupplements.map(() => null);
-    for (const idx of selectiveIndices) {
-      const ns = nomSupplements[idx];
-      const dNom = ns.wide
-        ? vbWide
-        : `${(point.lng - 0.028).toFixed(5)},${(point.lat + 0.028).toFixed(5)},${(point.lng + 0.028).toFixed(5)},${(point.lat - 0.028).toFixed(5)}`;
-      const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(ns.q)}&bounded=1&viewbox=${dNom}&limit=5`;
-      nomRes[idx] = await fetchJsonWithTimeout<NomPoiRow[]>(u, 3200);
+    // Wave 1 (ArcGIS primary + Photon OSM in parallel) -> Wave 2 (remaining ArcGIS + brand queries) prevents ArcGIS burst drops
+    const [arcWave1, photonRes] = await Promise.all([
+      Promise.all(arcGroups.slice(0, 6).map(fetchArcGroup)),
+      Promise.all(
+        photonQueries.map((pq) => {
+          const tagPart = pq.osmTag ? `&osm_tag=${encodeURIComponent(pq.osmTag)}` : "";
+          const u = `https://photon.komoot.io/api/?q=${encodeURIComponent(pq.q)}${tagPart}&lat=${point.lat.toFixed(5)}&lon=${point.lng.toFixed(5)}&limit=15`;
+          return fetchJsonWithTimeout<PhotonResponse>(u, 3800);
+        })
+      ),
+    ]);
+
+    const [arcWave2, arcBrandRes] = await Promise.all([
+      Promise.all(arcGroups.slice(6).map(fetchArcGroup)),
+      Promise.all(
+        arcBrandQueries.map((b) => {
+          const u = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&SingleLine=${encodeURIComponent(
+            b.text
+          )}&location=${point.lng.toFixed(5)},${point.lat.toFixed(5)}&distance=${b.distance}&maxLocations=${b.max}&outFields=PlaceName,ShortLabel,Match_addr,Type,Distance`;
+          return fetchJsonWithTimeout<{ candidates?: ArcPoiCandidate[] }>(u, 3800);
+        })
+      ),
+    ]);
+    const arcRes = [...arcWave1, ...arcWave2];
+
+    // Hit Nominatim sequentially with polite pacing for bus stops + schools (or marketplace if needed)
+    const nomRes: Array<NomPoiRow[] | null> = [];
+    for (const nq of nomQueries.slice(0, 2)) {
+      const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(nq.q)}&bounded=1&viewbox=${nq.viewbox}&limit=${nq.limit}`;
+      nomRes.push(await fetchJsonWithTimeout<NomPoiRow[]>(u, 3200));
+    }
+    // Keep 3rd slot null unless bus/school returned empty
+    if ((nomRes[0]?.length ?? 0) === 0 || (nomRes[1]?.length ?? 0) === 0) {
+      const nq = nomQueries[2];
+      const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(nq.q)}&bounded=1&viewbox=${nq.viewbox}&limit=${nq.limit}`;
+      nomRes.push(await fetchJsonWithTimeout<NomPoiRow[]>(u, 3000));
+    } else {
+      nomRes.push(null);
     }
 
-    return [arcRes, nomRes];
+    return { arcRes, arcBrandRes, nomRes, photonRes };
   };
 
   const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=geosearch&gsradius=3500&gscoord=${point.lat.toFixed(
     5
   )}|${point.lng.toFixed(5)}&gslimit=12&format=json`;
 
-  const [aqiData, elevData, arcRevData, revData, wikiData, googleRevData, googlePois] =
+  const [aqiData, weatherData, elevData, arcRevData, revData, wikiData, googleRevData, googlePois] =
     await Promise.all([
       fetchJsonWithTimeout<{
         current?: { us_aqi?: number; pm10?: number; pm2_5?: number };
       }>(aqiUrl, 3400),
+      fetchJsonWithTimeout<{
+        current?: { relative_humidity_2m?: number; precipitation?: number };
+      }>(weatherUrl, 3200),
       fetchJsonWithTimeout<{ elevation?: number[] }>(elevUrl, 3400),
       fetchJsonWithTimeout<{
         address?: { Neighborhood?: string; District?: string; Subregion?: string; City?: string; Postal?: string; ShortLabel?: string };
@@ -1007,10 +1080,15 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
       googleKey ? fetchGoogleNearbyPlaces(point, googleKey) : Promise.resolve([] as NearbyPOI[]),
     ]);
 
-  const [arcResults, nomSupResults] =
+  const fallbackBundles =
     googlePois.length > 0
-      ? [[] as Array<{ candidates?: ArcPoiCandidate[] } | null>, [] as Array<NomPoiRow[] | null>]
-      : await fetchArcAndNomFallback();
+      ? {
+          arcRes: [] as Array<{ candidates?: ArcPoiCandidate[] } | null>,
+          arcBrandRes: [] as Array<{ candidates?: ArcPoiCandidate[] } | null>,
+          nomRes: [] as Array<NomPoiRow[] | null>,
+          photonRes: [] as Array<PhotonResponse | null>,
+        }
+      : await fetchArcNomPhotonFallback();
 
   const aqi =
     typeof aqiData?.current?.us_aqi === "number" ? Math.round(aqiData.current.us_aqi) : null;
@@ -1018,6 +1096,10 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     typeof aqiData?.current?.pm2_5 === "number" ? Math.round(aqiData.current.pm2_5 * 10) / 10 : null;
   const pm10 =
     typeof aqiData?.current?.pm10 === "number" ? Math.round(aqiData.current.pm10 * 10) / 10 : null;
+  const relativeHumidityPct =
+    typeof weatherData?.current?.relative_humidity_2m === "number"
+      ? Math.round(weatherData.current.relative_humidity_2m)
+      : null;
 
   const wikiGeo = wikiData?.query?.geosearch || [];
   const nearWaterBody = wikiGeo.find(
@@ -1060,287 +1142,258 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     }
   }
 
-  const withTravelTimes = (poi: NearbyPOI): NearbyPOI => ({
-    ...poi,
-    source: poi.source || "live",
-    walkMinutes: Math.max(1, Math.round(((poi.distanceMeters / 1000) / 4.5) * 60)),
-    autoMinutes: Math.max(2, Math.round(((poi.distanceMeters / 1000) / 18) * 60) + 1),
-    googleMapsUrl: poi.googleMapsUrl || buildGoogleMapsPlaceUrl(poi.name, poi.lat, poi.lng),
-  });
+  let dampnessRisk: TelemetrySnapshot["dampnessRisk"] = "Low";
+  let dampnessReason = "Moderate ambient humidity and terrain drainage; perform standard wall/plumbing check.";
+  if (
+    (relativeHumidityPct !== null && relativeHumidityPct >= 78 && (floodRisk === "High" || (elevationMeters !== null && elevationMeters <= 14))) ||
+    (floodRisk === "High" && nearWaterBody)
+  ) {
+    dampnessRisk = "High";
+    dampnessReason = `${relativeHumidityPct !== null ? `${relativeHumidityPct}% humidity` : "Coastal moisture"} + low-lying terrain (${elevationMeters ?? "low"}m ASL) elevates monsoon wall seepage & mold risk—inspect behind wardrobes & bathroom ceilings.`;
+  } else if (
+    (relativeHumidityPct !== null && relativeHumidityPct >= 68) ||
+    floodRisk === "Moderate" ||
+    nearWaterBody
+  ) {
+    dampnessRisk = "Moderate";
+    dampnessReason = `${relativeHumidityPct !== null ? `${relativeHumidityPct}% live humidity` : "Seasonal moisture"} — check exterior-facing walls, window sills, and AC drain lines for dampness.`;
+  }
 
   const pois: NearbyPOI[] = [...googlePois];
   const hasGooglePois = googlePois.length > 0;
   let hasLivePoiData = hasGooglePois;
 
-  const mapArcCategory = (typeStr: string, nameStr: string): NearbyPOI["category"] | null => {
-    const t = typeStr.toLowerCase();
-    if (t.includes("train") || t.includes("metro") || t.includes("subway")) return "metro";
-    if (t.includes("bus")) return "bus";
-    if (t.includes("shopping center")) return "mall";
-    if (t.includes("grocery") && /market|mandi|bazaar|bazar|sabzi|vegetable/i.test(nameStr)) {
-      return "market";
-    }
-    if (t.includes("department store") || t.includes("supermarket") || t.includes("grocery")) {
-      return "supermarket";
-    }
-    if (t.includes("hospital")) return "hospital";
-    if (t.includes("pharmacy")) return "pharmacy";
-    if (t.includes("school")) return "school";
-    if (t.includes("park")) return "park";
-    return null;
-  };
-
-  for (const grp of arcResults) {
-    if (!grp?.candidates || grp.candidates.length === 0) continue;
+  const pushArcCandidates = (
+    candidates: ArcPoiCandidate[] | undefined,
+    hintCategory: POICategory,
+    maxDistMeters: number,
+    idPrefix: string
+  ) => {
+    if (!candidates || candidates.length === 0) return;
     hasLivePoiData = true;
-    for (let i = 0; i < grp.candidates.length; i++) {
-      const c = grp.candidates[i];
+    for (const c of candidates) {
       const lat = c.location?.y;
       const lng = c.location?.x;
       if (typeof lat !== "number" || typeof lng !== "number") continue;
-      const rawName = (c.attributes?.PlaceName || c.address || "").trim();
+      const rawName = (
+        c.attributes?.PlaceName ||
+        c.attributes?.ShortLabel ||
+        c.attributes?.Match_addr?.split(",")[0] ||
+        c.address ||
+        ""
+      ).trim();
       if (!rawName || rawName.length < 2) continue;
-      const category = mapArcCategory(c.attributes?.Type || "", rawName);
-      if (!category) continue;
-
       const distanceMeters = Math.round(haversineKm(point, { lat, lng, label: "" }) * 1000);
-      if (distanceMeters > 5500) continue;
+      if (distanceMeters > maxDistMeters) continue;
 
-      const labelSuffix =
-        category === "metro" && !/station|metro|rail|halt/i.test(rawName)
-          ? " Station"
-          : "";
-
-      pois.push(
-        withTravelTimes({
-          id: `arc-${category}-${i}-${Math.round(lat * 10000)}`,
-          name: `${rawName}${labelSuffix}`,
-          category,
-          distanceMeters,
-          lat,
-          lng,
-        })
-      );
+      const classified = classifyIndianPoi({
+        name: rawName,
+        rawCategoryHint: c.attributes?.Type || "",
+        sourceCategory: hintCategory,
+        lat,
+        lng,
+        distanceMeters,
+        idPrefix,
+      });
+      if (classified) pois.push(classified);
     }
-  }
+  };
 
-  // Merge OSM Nominatim station, bus stop, mall, supermarket, marketplace & park hits
-  nomSupResults.forEach((rows, idx) => {
-    const spec = nomSupplements[idx];
-    if (!Array.isArray(rows) || rows.length === 0) return;
+  fallbackBundles.arcRes.forEach((grp, idx) => {
+    const spec = arcGroups[idx];
+    if (!spec) return;
+    pushArcCandidates(grp?.candidates, spec.hint, spec.distance + 400, "arc");
+  });
+
+  fallbackBundles.arcBrandRes.forEach((grp, idx) => {
+    const spec = arcBrandQueries[idx];
+    if (!spec) return;
+    pushArcCandidates(grp?.candidates, spec.hint, spec.distance + 500, "arcb");
+  });
+
+  // Merge OSM Nominatim hits
+  fallbackBundles.nomRes.forEach((rows, idx) => {
+    const spec = nomQueries[idx];
+    if (!spec || !Array.isArray(rows) || rows.length === 0) return;
     hasLivePoiData = true;
     for (const row of rows) {
       const lat = Number.parseFloat(row.lat);
       const lng = Number.parseFloat(row.lon);
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-      const rowType = (row.type || "").toLowerCase();
-      const rowCat = (row.category || row.class || "").toLowerCase();
-      if (!spec.allowedTypes.has(rowType) && !(spec.cat === "metro" && rowCat === "railway")) continue;
       const rawName = (row.name || row.display_name?.split(",")[0] || "").trim();
       if (!rawName || rawName.length < 2) continue;
       const distanceMeters = Math.round(haversineKm(point, { lat, lng, label: "" }) * 1000);
-      if (distanceMeters > 5500) continue;
+      if (distanceMeters > 5000) continue;
 
-      const labelSuffix =
-        spec.cat === "metro" && !/station|metro|rail|halt/i.test(rawName)
-          ? " Station"
-          : "";
-
-      pois.push(
-        withTravelTimes({
-          id: `nom-${spec.cat}-${row.osm_id || row.place_id || Math.random().toString(36).slice(2, 7)}`,
-          name: `${rawName}${labelSuffix}`,
-          category: spec.cat,
-          distanceMeters,
-          lat,
-          lng,
-        })
-      );
+      const classified = classifyIndianPoi({
+        name: rawName,
+        sourceCategory: spec.cat,
+        osmKey: row.class || row.category || "",
+        osmValue: row.type || "",
+        lat,
+        lng,
+        distanceMeters,
+        idPrefix: "nom",
+      });
+      if (classified) pois.push(classified);
     }
   });
 
-  // Merge Wikimedia Geosearch landmark POIs (notable hospitals, metro stations, malls)
+  // Merge Photon OSM hits (strictly distance-filtered!)
+  fallbackBundles.photonRes.forEach((resp, idx) => {
+    const spec = photonQueries[idx];
+    if (!spec || !resp?.features) return;
+    for (const feat of resp.features) {
+      const coords = feat.geometry?.coordinates;
+      const props = feat.properties;
+      if (!coords || coords.length < 2 || !props?.name) continue;
+      const [lng, lat] = coords;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const distKm = haversineKm(point, { lat, lng, label: "" });
+      if (distKm > spec.maxKm) continue;
+      hasLivePoiData = true;
+
+      const classified = classifyIndianPoi({
+        name: props.name,
+        osmKey: props.osm_key || "",
+        osmValue: props.osm_value || "",
+        lat,
+        lng,
+        distanceMeters: Math.round(distKm * 1000),
+        idPrefix: "ph",
+      });
+      if (classified) pois.push(classified);
+    }
+  });
+
+  // Merge Wikimedia Geosearch landmark POIs
   for (const w of wikiGeo) {
-    if (w.dist > 4000) continue;
-    let wCat: NearbyPOI["category"] | null = null;
-    if (/\b(?:metro station|railway station)\b/i.test(w.title)) wCat = "metro";
+    if (w.dist > 4500) continue;
+    let wCat: POICategory | null = null;
+    if (/\bmetro\s*station\b/i.test(w.title)) wCat = "metro";
+    else if (/\brailway\s*station\b/i.test(w.title)) wCat = "railway";
     else if (/\bhospital\b/i.test(w.title)) wCat = "hospital";
     else if (/\bmall\b/i.test(w.title)) wCat = "mall";
+    else if (/\bschool\b/i.test(w.title)) wCat = "school";
     if (!wCat) continue;
-    pois.push(
-      withTravelTimes({
-        id: `wiki-${wCat}-${w.pageid}`,
-        name: w.title,
-        category: wCat,
-        distanceMeters: Math.round(w.dist),
-        lat: w.lat,
-        lng: w.lon,
-      })
-    );
+    const classified = classifyIndianPoi({
+      name: w.title,
+      sourceCategory: wCat,
+      lat: w.lat,
+      lng: w.lon,
+      distanceMeters: Math.round(w.dist),
+      idPrefix: "wiki",
+    });
+    if (classified) pois.push(classified);
   }
 
-  // Augment from regional POI anchors within 3.8km when a key category returned fewer than 2 hits
+  // Augment from regional POI anchors within 3.8km only when a key category returned fewer than 2 hits
   for (const fb of REGIONAL_POIS) {
     const distMeters = Math.round(haversineKm(point, { lat: fb.lat, lng: fb.lng, label: "" }) * 1000);
-    if (distMeters <= 3800 && !pois.some((p) => p.category === fb.category && p.name.toLowerCase().includes(fb.name.split(" ")[0].toLowerCase()))) {
+    if (
+      distMeters <= 3800 &&
+      !pois.some(
+        (p) =>
+          p.category === fb.category &&
+          p.name.toLowerCase().includes(fb.name.split(" ")[0].toLowerCase())
+      )
+    ) {
       const catCount = pois.filter((p) => p.category === fb.category).length;
       if (catCount < 2) {
-        pois.push(withTravelTimes({ ...fb, source: "regional_anchor", distanceMeters: distMeters }));
+        pois.push({
+          ...fb,
+          source: "regional_anchor",
+          distanceMeters: distMeters,
+          walkMinutes: Math.max(1, Math.round(((distMeters / 1000) / 4.5) * 60)),
+          autoMinutes: Math.max(2, Math.round(((distMeters / 1000) / 18) * 60) + 1),
+          googleMapsUrl: buildGoogleMapsPlaceUrl(fb.name, fb.lat, fb.lng),
+        });
       }
     }
   }
 
-  // Deduplicate POIs with normalized names AND spatial proximity within same category (drops "Mira Road" vs "Mire Road" & noisy street/suburb/retail hits)
-  const seenKeys = new Set<string>();
-  const kept: NearbyPOI[] = [];
-  for (const p of pois.sort((a, b) => a.distanceMeters - b.distanceMeters)) {
-    if (/\b(?:travels|tourism|car rental|holidays)\b/i.test(p.name)) continue;
+  const dedupedPois = deduplicatePois(pois);
 
-    // Drop administrative ward labels across POI categories
-    if (/\bward\s*\d+\b/i.test(p.name)) continue;
-
-    // Drop bare street/highway/expressway names mis-tagged as markets or malls
-    if (
-      (p.category === "market" || p.category === "mall") &&
-      /\b(?:road|rd|marg|street|st|lane|highway|expressway|peripheral|flyover)\b/i.test(p.name) &&
-      !/\b(?:market|bazaar|bazar|mandi|supermarket|mart|plaza|mall|galleria)\b/i.test(p.name)
-    ) {
-      continue;
-    }
-
-    // Filter suburb/ward polygons, beaches, and plant nurseries masquerading as parks
-    if (p.category === "park") {
-      if (/\b(?:beach|nursery|farm\s*house)\b/i.test(p.name)) continue;
-      const hasParkKeyword =
-        /\b(?:park|garden|udyan|ground|maidan|lawn|botanical|bagh|bag|van|lake|talao|talav|jogging|playground|recreation|greens|bio|eco|complex|chowpatty|parkview)\b/i.test(
-          p.name
-        );
-      if (!hasParkKeyword) continue;
-    }
-
-    // Filter small retail/showroom/specialty shops mis-tagged by ArcGIS Shopping Center as malls
-    if (
-      p.category === "mall" &&
-      /\b(?:baby\s*shop|furniture|experience\s*cent(?:er|re)|tailor|traders|enterprises|showroom|motors|automobiles|eicher|truck|super\s*store|kirana|tiffins?|restaurant|hotel|bakery|salon|spa|jewellers|jewelers|opticals|footwear|garments|textiles|electronics|mobile|hardware)\b/i.test(
-        p.name
-      ) &&
-      !/\b(?:mall|plaza|galleria|shopping\s*cent(?:er|re)|arcade|city\s*cent(?:er|re))\b/i.test(p.name)
-    ) {
-      continue;
-    }
-
-    // Filter eateries, wholesale traders & non-grocery shops mis-tagged as supermarkets
-    if (
-      p.category === "supermarket" &&
-      /\b(?:tiffins?|restaurant|dhaba|cafe|bakery|sweets?|caterers|motors|jewellers|traders|trading|enterprises)\b/i.test(
-        p.name
-      ) &&
-      !/\b(?:super\s*market|supermarket|mart|bazaar|bazar|hypermarket|fresh|more|reliance|dmart|spencer|star)\b/i.test(
-        p.name
-      )
-    ) {
-      continue;
-    }
-
-    const normName = p.name
-      .toLowerCase()
-      .replace(/\b(railway|station|metro|junction|west|east|north|south|halt|co\s*op|prem|soc|ltd)\b/g, "")
-      .replace(/[^a-z0-9]/g, "");
-    const key = `${p.category}:${normName}`;
-    if (seenKeys.has(key)) continue;
-    // Skip duplicate pin in same category within 140m (e.g. Mira Road vs Mire Road)
-    const tooCloseSameCat = kept.some(
-      (k) =>
-        k.category === p.category &&
-        haversineKm({ lat: k.lat, lng: k.lng, label: "" }, { lat: p.lat, lng: p.lng, label: "" }) * 1000 < 140
-    );
-    if (tooCloseSameCat) continue;
-    seenKeys.add(key);
-    kept.push(p);
-  }
-  const dedupedPois = kept;
-
-  // Extract nearby areas/neighborhoods from Google Geocoding + Nominatim + ArcGIS reverse geocode + nearby hubs
+  // Extract clean nearby areas/micro-localities (filter out raw pincodes, spelling duplicates & broad state/district clutter)
   const nearbyAreasSet = new Set<string>();
+  const seenAreaNorms = new Set<string>();
+  const addCleanArea = (val?: string | null) => {
+    if (!val || typeof val !== "string") return;
+    const normalizedText = val.replace(/\bBhayander\b/gi, "Bhayandar").replace(/\s+/g, " ").trim();
+    if (normalizedText.length <= 2) return;
+    if (/^\d{5,6}$/.test(normalizedText)) return;
+    if (/^(?:india|maharashtra|karnataka|telangana|haryana|delhi|tamil nadu|thane|bangalore urban|bengaluru urban)$/i.test(normalizedText)) {
+      return;
+    }
+    const normKey = normalizedText.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!normKey || seenAreaNorms.has(normKey)) return;
+    seenAreaNorms.add(normKey);
+    nearbyAreasSet.add(normalizedText);
+  };
+
   if (googleRevData?.results?.[0]?.address_components) {
     for (const comp of googleRevData.results[0].address_components) {
       if (
         comp.types.some((t) =>
-          [
-            "sublocality_level_2",
-            "sublocality_level_1",
-            "sublocality",
-            "neighborhood",
-            "locality",
-            "postal_code",
-          ].includes(t)
+          ["sublocality_level_2", "sublocality_level_1", "sublocality", "neighborhood", "locality"].includes(t)
         )
       ) {
-        nearbyAreasSet.add(comp.long_name);
+        addCleanArea(comp.long_name);
       }
     }
   }
   if (revData?.address) {
-    for (const k of [
-      "neighbourhood",
-      "suburb",
-      "quarter",
-      "residential",
-      "road",
-      "city_district",
-      "town",
-      "county",
-      "postcode",
-    ]) {
-      const val = revData.address[k];
-      if (val && typeof val === "string" && val.length > 2) {
-        nearbyAreasSet.add(val);
-      }
+    for (const k of ["neighbourhood", "suburb", "quarter", "residential", "road", "city_district", "town"]) {
+      addCleanArea(revData.address[k]);
     }
   }
   if (arcRevData?.address) {
-    for (const val of [
-      arcRevData.address.Neighborhood,
-      arcRevData.address.District,
-      arcRevData.address.Subregion,
-      arcRevData.address.Postal,
-    ]) {
-      if (val && typeof val === "string" && val.length > 2) {
-        nearbyAreasSet.add(val);
-      }
+    for (const val of [arcRevData.address.Neighborhood, arcRevData.address.District]) {
+      addCleanArea(val);
     }
   }
   for (const hub of KNOWN_HUBS) {
     const dist = haversineKm(point, { lat: hub.lat, lng: hub.lng, label: hub.label });
-    if (dist <= 5.5) {
-      nearbyAreasSet.add(hub.label.split(",")[0].trim());
+    if (dist <= 4.5) {
+      addCleanArea(hub.label.split(",")[0].trim());
     }
   }
 
+  const railways = dedupedPois.filter((p) => p.category === "railway");
   const metros = dedupedPois.filter((p) => p.category === "metro");
-  const hospitals = dedupedPois.filter((p) => p.category === "hospital");
-  const schools = dedupedPois.filter((p) => p.category === "school");
-  const supermarkets = dedupedPois.filter((p) => p.category === "supermarket");
-  const malls = dedupedPois.filter((p) => p.category === "mall");
-  const markets = dedupedPois.filter((p) => p.category === "market");
-  const pharmacies = dedupedPois.filter((p) => p.category === "pharmacy");
-  const parks = dedupedPois.filter((p) => p.category === "park");
   const buses = dedupedPois.filter((p) => p.category === "bus");
+  const schools = dedupedPois.filter((p) => p.category === "school");
+  const coaching = dedupedPois.filter((p) => p.category === "coaching");
+  const colleges = dedupedPois.filter((p) => p.category === "college");
+  const malls = dedupedPois.filter((p) => p.category === "mall");
+  const supermarkets = dedupedPois.filter((p) => p.category === "supermarket");
+  const shoppingCenters = dedupedPois.filter((p) => p.category === "shopping_center");
+  const markets = dedupedPois.filter((p) => p.category === "market");
+  const hospitals = dedupedPois.filter((p) => p.category === "hospital");
+  const pharmacies = dedupedPois.filter((p) => p.category === "pharmacy");
+  const police = dedupedPois.filter((p) => p.category === "police");
+  const parks = dedupedPois.filter((p) => p.category === "park");
 
-  const nearestMetro = metros[0] ?? buses[0] ?? null;
+  const railAndMetro = [...railways, ...metros].sort((a, b) => a.distanceMeters - b.distanceMeters);
+  const nearestMetro = railAndMetro[0] ?? buses[0] ?? null;
 
-  // Keep a balanced top selection across ALL categories so dropdown clusters have rich real places
+  // Keep rich coverage across ALL categories (up to 14 per category instead of truncating at 4!)
   const featuredPois: NearbyPOI[] = [];
   for (const group of [
-    metros.slice(0, 6),
-    buses.slice(0, 4),
-    malls.slice(0, 5),
-    markets.slice(0, 4),
-    supermarkets.slice(0, 5),
-    hospitals.slice(0, 5),
-    pharmacies.slice(0, 4),
-    schools.slice(0, 4),
-    parks.slice(0, 4),
+    railways.slice(0, 10),
+    metros.slice(0, 10),
+    buses.slice(0, 12),
+    schools.slice(0, 22),
+    coaching.slice(0, 12),
+    colleges.slice(0, 10),
+    malls.slice(0, 10),
+    supermarkets.slice(0, 14),
+    shoppingCenters.slice(0, 12),
+    markets.slice(0, 10),
+    hospitals.slice(0, 12),
+    pharmacies.slice(0, 10),
+    police.slice(0, 8),
+    parks.slice(0, 12),
   ]) {
     featuredPois.push(...group);
   }
@@ -1356,18 +1409,27 @@ export async function fetchHyperlocalTelemetry(point: GeoPoint): Promise<Telemet
     elevationDeltaMeters,
     floodRisk,
     floodReason,
-    nearbyMetroCount: metros.length,
+    relativeHumidityPct,
+    dampnessRisk,
+    dampnessReason,
+    nearbyMetroCount: railAndMetro.length,
+    nearbyRailwayCount: railways.length,
+    nearbyBusCount: buses.length,
     nearestMetroName: nearestMetro?.name ?? null,
     nearestMetroKm: nearestMetro ? Math.round((nearestMetro.distanceMeters / 1000) * 10) / 10 : null,
     nearbyHospitalCount: hospitals.length,
     nearbySchoolCount: schools.length,
+    nearbyCoachingCount: coaching.length,
+    nearbyCollegeCount: colleges.length,
     nearbySupermarketCount: supermarkets.length,
     nearbyMallCount: malls.length,
+    nearbyShoppingCenterCount: shoppingCenters.length,
     nearbyMarketCount: markets.length,
     nearbyPharmacyCount: pharmacies.length,
     nearbyParkCount: parks.length,
-    nearbyAreas: Array.from(nearbyAreasSet).slice(0, 6),
-    pois: featuredPois.slice(0, 36),
+    nearbyPoliceCount: police.length,
+    nearbyAreas: Array.from(nearbyAreasSet).slice(0, 10),
+    pois: featuredPois.slice(0, 140),
     sourceMode: hasGooglePois
       ? "LIVE_GOOGLE_MAPS"
       : aqiData || elevData || hasLivePoiData || revData

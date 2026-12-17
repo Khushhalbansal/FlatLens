@@ -33,19 +33,27 @@ export interface GeoPoint {
   label: string;
 }
 
+export type POICategory =
+  | "railway"
+  | "metro"
+  | "bus"
+  | "hospital"
+  | "pharmacy"
+  | "school"
+  | "coaching"
+  | "college"
+  | "supermarket"
+  | "mall"
+  | "shopping_center"
+  | "market"
+  | "park"
+  | "police";
+
 export interface NearbyPOI {
   id: string;
   name: string;
-  category:
-    | "metro"
-    | "bus"
-    | "hospital"
-    | "pharmacy"
-    | "school"
-    | "supermarket"
-    | "mall"
-    | "market"
-    | "park";
+  category: POICategory;
+  subType?: string;
   distanceMeters: number;
   walkMinutes?: number;
   autoMinutes?: number;
@@ -80,16 +88,25 @@ export interface TelemetrySnapshot {
   elevationDeltaMeters: number | null;
   floodRisk: "Low" | "Moderate" | "High";
   floodReason: string;
+  relativeHumidityPct?: number | null;
+  dampnessRisk?: "Low" | "Moderate" | "High";
+  dampnessReason?: string;
   nearbyMetroCount: number;
+  nearbyRailwayCount?: number;
+  nearbyBusCount?: number;
   nearestMetroName: string | null;
   nearestMetroKm: number | null;
   nearbyHospitalCount: number;
   nearbySchoolCount: number;
+  nearbyCoachingCount?: number;
+  nearbyCollegeCount?: number;
   nearbySupermarketCount: number;
   nearbyMallCount: number;
+  nearbyShoppingCenterCount?: number;
   nearbyMarketCount: number;
   nearbyPharmacyCount: number;
   nearbyParkCount: number;
+  nearbyPoliceCount?: number;
   nearbyAreas: string[];
   pois: NearbyPOI[];
   sourceMode: "LIVE_GOOGLE_MAPS" | "LIVE_OPEN_METEO_OSM" | "FALLBACK_ESTIMATE";
@@ -206,6 +223,14 @@ export interface AuditReport {
   telemetry: TelemetrySnapshot;
   flags: ForensicFlag[];
   societyHistory: SocietyHazardRecord | null;
+  nearbyAreaHazards?: {
+    areaName: string;
+    trackedBuildings: number;
+    moldReportCount: number;
+    avgTankerMonths: number;
+    avgDepositReturnPct: number;
+    topWarnings: string[];
+  } | null;
   localityAdvisory: {
     areaName: string;
     note: string;

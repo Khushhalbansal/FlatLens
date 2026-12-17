@@ -7,7 +7,7 @@ import {
 } from "./geo-telemetry";
 import type { AuditInput, AuditReport, BulkAuditResult, CommuteReality, TelemetrySnapshot } from "./types";
 import { parseListingInput } from "./url-parser";
-import { findLocalityAdvisory, findMatchingSociety } from "./vault-store";
+import { findLocalityAdvisory, findMatchingSociety, findNearbyAreaHazards } from "./vault-store";
 
 const EMPTY_TELEMETRY: TelemetrySnapshot = {
   aqi: null,
@@ -20,15 +20,21 @@ const EMPTY_TELEMETRY: TelemetrySnapshot = {
   floodRisk: "Moderate",
   floodReason: "Location unverified — provide a specific society, road, or listing URL.",
   nearbyMetroCount: 0,
+  nearbyRailwayCount: 0,
+  nearbyBusCount: 0,
   nearestMetroName: null,
   nearestMetroKm: null,
   nearbyHospitalCount: 0,
   nearbySchoolCount: 0,
+  nearbyCoachingCount: 0,
+  nearbyCollegeCount: 0,
   nearbySupermarketCount: 0,
   nearbyMallCount: 0,
+  nearbyShoppingCenterCount: 0,
   nearbyMarketCount: 0,
   nearbyPharmacyCount: 0,
   nearbyParkCount: 0,
+  nearbyPoliceCount: 0,
   nearbyAreas: [],
   pois: [],
   sourceMode: "FALLBACK_ESTIMATE",
@@ -66,12 +72,18 @@ export async function runPropertyTruthAudit(input: AuditInput): Promise<AuditRep
   const locationResolved =
     parsed.isUserOverridePin || originGeo.confidence !== "UNVERIFIED_LOCATION";
 
-  const [telemetry, localityAdvisory] = await Promise.all([
+  const [telemetry, localityAdvisory, nearbyAreaHazards] = await Promise.all([
     locationResolved ? fetchHyperlocalTelemetry(originGeo.point) : Promise.resolve(EMPTY_TELEMETRY),
     findLocalityAdvisory(originGeo.point.label, parsed.city),
+    locationResolved
+      ? findNearbyAreaHazards(originGeo.point.label, parsed.city, societyHistory?.id)
+      : Promise.resolve(null),
   ]);
 
-  const nearestTransitPoi = telemetry.pois.find((p) => p.category === "metro" || p.category === "bus") ?? null;
+  const nearestTransitPoi =
+    telemetry.pois.find(
+      (p) => p.category === "railway" || p.category === "metro" || p.category === "bus"
+    ) ?? null;
   const destResolved =
     destGeo && destGeo.confidence !== "UNVERIFIED_LOCATION" ? destGeo.point : null;
 
@@ -130,6 +142,7 @@ export async function runPropertyTruthAudit(input: AuditInput): Promise<AuditRep
     telemetry,
     flags: forensic.flags,
     societyHistory,
+    nearbyAreaHazards,
     localityAdvisory: societyHistory ? null : localityAdvisory,
     monthlyCost: forensic.monthlyCost,
     verdictSummary: forensic.verdictSummary,

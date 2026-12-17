@@ -9,6 +9,7 @@ const { moderateTenantNote } = require("../.tmp-tests/moderation.js");
 const { analyzeBrokerClickbaitAndCosts } = require("../.tmp-tests/forensics.js");
 const { detectImageMagicBytes, stripImageMetadata } = require("../.tmp-tests/image-metadata.js");
 const { checkRateLimit } = require("../.tmp-tests/rate-limit.js");
+const { classifyIndianPoi, deduplicatePois } = require("../.tmp-tests/poi-classifier.js");
 
 test("price parser keeps label-before-number order accurate", async () => {
   const p1 = await parseListingInput({
@@ -226,4 +227,154 @@ test("rate limiter enforces sliding window limit", () => {
   const blocked = checkRateLimit(key, 2, 10_000);
   assert.equal(blocked.allowed, false);
   assert.ok(blocked.retryAfterSec >= 1);
+});
+
+test("Indian POI classifier separates schools, nursery, coaching, rail, metro, malls, supermarkets & shopping centers", () => {
+  const nazareth = classifyIndianPoi({
+    name: "Our Lady of Nazareth High School",
+    sourceCategory: "school",
+    lat: 19.3022,
+    lng: 72.8471,
+    distanceMeters: 597,
+  });
+  assert.equal(nazareth?.category, "school");
+  assert.equal(nazareth?.subType, "High School (K-10 / K-12)");
+
+  const xavier = classifyIndianPoi({
+    name: "Street Xavier's High School",
+    rawCategoryHint: "School",
+    sourceCategory: "school",
+    lat: 19.301,
+    lng: 72.851,
+    distanceMeters: 500,
+  });
+  assert.equal(xavier?.category, "school");
+  assert.equal(xavier?.name, "St. Xavier's High School");
+
+  const nursery = classifyIndianPoi({
+    name: "Holy Cross Convent Play Group & Nursery School",
+    rawCategoryHint: "School",
+    sourceCategory: "school",
+    lat: 19.3015,
+    lng: 72.85,
+    distanceMeters: 450,
+  });
+  assert.equal(nursery?.category, "school");
+  assert.equal(nursery?.subType, "Nursery / Pre-Primary");
+
+  const coaching = classifyIndianPoi({
+    name: "Idol Private Tutorials Classes",
+    rawCategoryHint: "School",
+    sourceCategory: "school",
+    lat: 19.3005,
+    lng: 72.853,
+    distanceMeters: 300,
+  });
+  assert.equal(coaching?.category, "coaching");
+
+  const academy = classifyIndianPoi({
+    name: "Rajguru Academy",
+    rawCategoryHint: "School",
+    sourceCategory: "school",
+    lat: 19.3006,
+    lng: 72.8535,
+    distanceMeters: 320,
+  });
+  assert.equal(academy?.category, "coaching");
+
+  const rail = classifyIndianPoi({
+    name: "Bhayandar Railway Station",
+    rawCategoryHint: "Train Station",
+    sourceCategory: "railway",
+    lat: 19.3114,
+    lng: 72.8527,
+    distanceMeters: 1300,
+  });
+  assert.equal(rail?.category, "railway");
+
+  const metro = classifyIndianPoi({
+    name: "Dahisar East Metro Station",
+    rawCategoryHint: "Metro Station",
+    sourceCategory: "metro",
+    lat: 19.249,
+    lng: 72.864,
+    distanceMeters: 4800,
+  });
+  assert.equal(metro?.category, "metro");
+
+  const travelTrap = classifyIndianPoi({
+    name: "Stuti Tourism Pvt Ltd",
+    rawCategoryHint: "Bus Station",
+    sourceCategory: "bus",
+    lat: 19.305,
+    lng: 72.855,
+    distanceMeters: 800,
+  });
+  assert.equal(travelTrap, null);
+
+  const maxus = classifyIndianPoi({
+    name: "Maxus Mall",
+    rawCategoryHint: "Shopping Center",
+    sourceCategory: "shopping_center",
+    lat: 19.3029,
+    lng: 72.8439,
+    distanceMeters: 900,
+  });
+  assert.equal(maxus?.category, "mall");
+
+  const fashionShopTrap = classifyIndianPoi({
+    name: "Prem Fashion Mall",
+    rawCategoryHint: "Shopping Center",
+    sourceCategory: "shopping_center",
+    lat: 19.301,
+    lng: 72.85,
+    distanceMeters: 600,
+  });
+  assert.equal(fashionShopTrap, null);
+
+  const shoppingComplex = classifyIndianPoi({
+    name: "Shrinath Shopping Complex",
+    rawCategoryHint: "Shopping Center",
+    sourceCategory: "shopping_center",
+    lat: 19.3008,
+    lng: 72.852,
+    distanceMeters: 350,
+  });
+  assert.equal(shoppingComplex?.category, "shopping_center");
+
+  const dmart = classifyIndianPoi({
+    name: "DMart",
+    rawCategoryHint: "Grocery",
+    sourceCategory: "supermarket",
+    lat: 19.2974,
+    lng: 72.8454,
+    distanceMeters: 858,
+  });
+  assert.equal(dmart?.category, "supermarket");
+  assert.equal(dmart?.subType, "DMart / Chain Supermarket");
+
+  const kiranaDrop = classifyIndianPoi({
+    name: "Pal Kirana General Store",
+    rawCategoryHint: "Grocery",
+    sourceCategory: "supermarket",
+    lat: 19.3,
+    lng: 72.852,
+    distanceMeters: 150,
+  });
+  assert.equal(kiranaDrop, null);
+
+  const chowki = classifyIndianPoi({
+    name: "Saibaba Police Chowki",
+    rawCategoryHint: "Police Station",
+    sourceCategory: "police",
+    lat: 19.301,
+    lng: 72.851,
+    distanceMeters: 278,
+  });
+  assert.equal(chowki?.category, "police");
+  assert.equal(chowki?.subType, "Police Chowki");
+
+  const deduped = deduplicatePois([dmart, { ...dmart, id: "dup", name: "DMart Bhayandar", category: "shopping_center", distanceMeters: 870 }].filter(Boolean));
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].category, "supermarket");
 });

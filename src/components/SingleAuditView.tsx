@@ -6,16 +6,19 @@ import { useAuth, SignInButton } from "@clerk/nextjs";
 import {
   AlertTriangle,
   Bookmark,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Droplets,
   ExternalLink,
   Image as ImageIcon,
   Link2,
   Loader2,
   MapPin,
+  MessageSquare,
   ReceiptText,
   Search,
   ShieldAlert,
@@ -84,14 +87,19 @@ const CITY_WORKPLACE_HINTS: Record<CityName, string> = {
 };
 
 const POI_BADGE_CLASS: Record<string, string> = {
-  metro: "bg-slate-900 text-white",
+  railway: "bg-slate-900 text-white",
+  metro: "bg-sky-700 text-white",
   bus: "bg-sky-50 text-sky-800 border border-sky-200",
   mall: "bg-fuchsia-50 text-fuchsia-800 border border-fuchsia-200",
+  shopping_center: "bg-purple-50 text-purple-800 border border-purple-200",
   market: "bg-orange-50 text-orange-800 border border-orange-200",
   supermarket: "bg-amber-50 text-amber-800 border border-amber-200",
   hospital: "bg-rose-50 text-rose-800 border border-rose-200",
   pharmacy: "bg-pink-50 text-pink-800 border border-pink-200",
   school: "bg-violet-50 text-violet-800 border border-violet-200",
+  coaching: "bg-slate-100 text-slate-700 border border-slate-300",
+  college: "bg-indigo-50 text-indigo-800 border border-indigo-200",
+  police: "bg-blue-50 text-blue-800 border border-blue-200",
   park: "bg-emerald-50 text-emerald-800 border border-emerald-200",
 };
 
@@ -125,6 +133,8 @@ export default function SingleAuditView({
   const [photos, setPhotos] = useState<PhotoForensicReport[]>([]);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const [checkedVisitIds, setCheckedVisitIds] = useState<Record<string, boolean>>({});
+  const [copiedWhatsApp, setCopiedWhatsApp] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -740,14 +750,13 @@ export default function SingleAuditView({
                   </div>
                   <div className="flex flex-wrap gap-1 mt-1">
                     {[
-                      { key: "hospital", label: `${report.telemetry.nearbyHospitalCount} hosp` },
                       { key: "school", label: `${report.telemetry.nearbySchoolCount} sch` },
-                      {
-                        key: "market",
-                        label: `${(report.telemetry.nearbySupermarketCount ?? 0) + (report.telemetry.nearbyMarketCount ?? 0)} mkt`,
-                      },
+                      { key: "coaching", label: `${report.telemetry.nearbyCoachingCount ?? 0} coach` },
+                      { key: "supermarket", label: `${report.telemetry.nearbySupermarketCount ?? 0} supmkt` },
                       { key: "mall", label: `${report.telemetry.nearbyMallCount ?? 0} malls` },
-                      { key: "pharmacy", label: `${report.telemetry.nearbyPharmacyCount ?? 0} pharm` },
+                      { key: "shopping_center", label: `${report.telemetry.nearbyShoppingCenterCount ?? 0} plazas` },
+                      { key: "hospital", label: `${report.telemetry.nearbyHospitalCount} hosp` },
+                      { key: "police", label: `${report.telemetry.nearbyPoliceCount ?? 0} police` },
                       { key: "park", label: `${report.telemetry.nearbyParkCount ?? 0} park` },
                     ].map((chip) => (
                       <button
@@ -793,12 +802,68 @@ export default function SingleAuditView({
                     const poiGroups = [
                       {
                         id: "transit",
-                        title: "Stations & Bus Stops",
-                        badge: "TRANSIT",
+                        title: "Railway & Metro Stations",
+                        badge: "RAIL / METRO",
                         badgeClass: "bg-slate-900 text-white",
                         items: report.telemetry.pois.filter(
-                          (p) => p.category === "metro" || p.category === "bus"
+                          (p) => p.category === "railway" || p.category === "metro"
                         ),
+                      },
+                      {
+                        id: "bus",
+                        title: "Bus Stops & Stands",
+                        badge: "BUS",
+                        badgeClass: POI_BADGE_CLASS.bus,
+                        items: report.telemetry.pois.filter((p) => p.category === "bus"),
+                      },
+                      {
+                        id: "school",
+                        title: "Schools (Nursery to 10th/12th)",
+                        badge: "SCHOOL",
+                        badgeClass: POI_BADGE_CLASS.school,
+                        items: report.telemetry.pois.filter((p) => p.category === "school"),
+                      },
+                      {
+                        id: "coaching",
+                        title: "Coaching & Tuition Classes",
+                        badge: "COACHING",
+                        badgeClass: POI_BADGE_CLASS.coaching,
+                        items: report.telemetry.pois.filter((p) => p.category === "coaching"),
+                      },
+                      {
+                        id: "college",
+                        title: "Colleges & Universities",
+                        badge: "COLLEGE",
+                        badgeClass: POI_BADGE_CLASS.college,
+                        items: report.telemetry.pois.filter((p) => p.category === "college"),
+                      },
+                      {
+                        id: "mall",
+                        title: "Verified Shopping Malls",
+                        badge: "MALL",
+                        badgeClass: POI_BADGE_CLASS.mall,
+                        items: report.telemetry.pois.filter((p) => p.category === "mall"),
+                      },
+                      {
+                        id: "supermarket",
+                        title: "DMart, Reliance & Supermarkets",
+                        badge: "SUPERMARKET",
+                        badgeClass: POI_BADGE_CLASS.supermarket,
+                        items: report.telemetry.pois.filter((p) => p.category === "supermarket"),
+                      },
+                      {
+                        id: "shopping_center",
+                        title: "Other Shopping Centers & Plazas",
+                        badge: "SHOPPING CENTER",
+                        badgeClass: POI_BADGE_CLASS.shopping_center,
+                        items: report.telemetry.pois.filter((p) => p.category === "shopping_center"),
+                      },
+                      {
+                        id: "market",
+                        title: "Local Markets & Mandis",
+                        badge: "MARKET",
+                        badgeClass: POI_BADGE_CLASS.market,
+                        items: report.telemetry.pois.filter((p) => p.category === "market"),
                       },
                       {
                         id: "hospital",
@@ -808,22 +873,6 @@ export default function SingleAuditView({
                         items: report.telemetry.pois.filter((p) => p.category === "hospital"),
                       },
                       {
-                        id: "mall",
-                        title: "Malls & Shopping Centers",
-                        badge: "MALL",
-                        badgeClass: POI_BADGE_CLASS.mall,
-                        items: report.telemetry.pois.filter((p) => p.category === "mall"),
-                      },
-                      {
-                        id: "market",
-                        title: "Markets & Supermarkets",
-                        badge: "MARKET",
-                        badgeClass: POI_BADGE_CLASS.supermarket,
-                        items: report.telemetry.pois.filter(
-                          (p) => p.category === "supermarket" || p.category === "market"
-                        ),
-                      },
-                      {
                         id: "pharmacy",
                         title: "Pharmacies & Chemists",
                         badge: "PHARMACY",
@@ -831,11 +880,11 @@ export default function SingleAuditView({
                         items: report.telemetry.pois.filter((p) => p.category === "pharmacy"),
                       },
                       {
-                        id: "school",
-                        title: "Schools & Colleges",
-                        badge: "SCHOOL",
-                        badgeClass: POI_BADGE_CLASS.school,
-                        items: report.telemetry.pois.filter((p) => p.category === "school"),
+                        id: "police",
+                        title: "Police Stations & Chowkies",
+                        badge: "POLICE",
+                        badgeClass: POI_BADGE_CLASS.police,
+                        items: report.telemetry.pois.filter((p) => p.category === "police"),
                       },
                       {
                         id: "park",
@@ -960,6 +1009,7 @@ export default function SingleAuditView({
                                     </div>
                                     <div className="font-mono-num text-[10px] text-slate-500">
                                       {distText} · {walkMin}m walk · {autoMin}m auto
+                                      {poi.subType ? ` · ${poi.subType}` : ""}
                                     </div>
                                   </div>
                                   <span
@@ -967,7 +1017,7 @@ export default function SingleAuditView({
                                       POI_BADGE_CLASS[poi.category] || "bg-slate-100 text-slate-700"
                                     }`}
                                   >
-                                    {poi.category === "metro" ? "STATION" : poi.category}
+                                    {poi.category.replace("_", " ")}
                                   </span>
                                 </a>
                               );
@@ -1168,7 +1218,7 @@ export default function SingleAuditView({
                   )}
                 </div>
               ) : (
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   <div className="p-4 rounded-lg border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
                     <div className="text-xs text-slate-600">
                       <strong>Unrated Building (0 verified tenant reports):</strong> No prior reports exist for this exact complex. We do not assign another building’s mold or deposit issues here.
@@ -1181,19 +1231,46 @@ export default function SingleAuditView({
                       Lived Here? Log Inspection (30s)
                     </button>
                   </div>
-                  <div className="p-3.5 rounded-lg border border-slate-200 bg-white space-y-1.5">
-                    <div className="font-mono-num text-[10px] font-semibold text-slate-500 uppercase">
-                      PRE-VISIT &ldquo;ASK THE OWNER&rdquo; CHECKLIST
+
+                  {report.telemetry.dampnessRisk && (
+                    <div
+                      className={`p-3.5 rounded-lg border text-xs ${
+                        report.telemetry.dampnessRisk === "High"
+                          ? "border-rose-200 bg-rose-50/80 text-rose-900"
+                          : report.telemetry.dampnessRisk === "Moderate"
+                          ? "border-amber-200 bg-amber-50/70 text-amber-900"
+                          : "border-emerald-200 bg-emerald-50/70 text-emerald-900"
+                      }`}
+                    >
+                      <div className="font-mono-num text-[10px] font-semibold uppercase mb-1">
+                        LIVE MOLD / DAMPNESS SUSCEPTIBILITY: {report.telemetry.dampnessRisk}
+                        {report.telemetry.relativeHumidityPct !== null && report.telemetry.relativeHumidityPct !== undefined
+                          ? ` (${report.telemetry.relativeHumidityPct}% HUMIDITY)`
+                          : ""}
+                      </div>
+                      <p>{report.telemetry.dampnessReason}</p>
                     </div>
-                    <ul className="text-xs text-slate-700 list-disc pl-4 space-y-1">
-                      <li>Check wardrobe backs, bathroom false ceilings &amp; balcony walls for monsoon seepage/mold.</li>
-                      <li>Ask for municipal vs. summer water-tanker billing frequency &amp; DG backup tariff.</li>
-                      <li>Confirm exact painting/cleaning deduction cap in writing before paying token advance.</li>
-                      {report.telemetry.floodRisk !== "Low" && (
-                        <li>Inspect basement/ground-floor storm drainage and plinth height ({report.telemetry.floodRisk} terrain flood signal).</li>
+                  )}
+
+                  {report.nearbyAreaHazards && (
+                    <div className="p-3.5 rounded-lg border border-amber-200 bg-amber-50/60 text-xs text-amber-950 space-y-1">
+                      <div className="font-mono-num text-[10px] font-semibold uppercase text-amber-800">
+                        NEARBY AREA VAULT SIGNALS ({report.nearbyAreaHazards.trackedBuildings} BUILDING(S) IN {report.nearbyAreaHazards.areaName})
+                      </div>
+                      {report.nearbyAreaHazards.topWarnings.length > 0 ? (
+                        <ul className="list-disc pl-4 space-y-0.5">
+                          {report.nearbyAreaHazards.topWarnings.map((w) => (
+                            <li key={w}>{w}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p>
+                          Nearby tracked buildings average {report.nearbyAreaHazards.avgDepositReturnPct}% deposit return and {report.nearbyAreaHazards.avgTankerMonths} tanker mo/yr.
+                        </p>
                       )}
-                    </ul>
-                  </div>
+                    </div>
+                  )}
+
                   {report.localityAdvisory && (
                     <div className="p-3 rounded-lg border border-sky-200 bg-sky-50/70 text-xs text-sky-900">
                       <span className="font-mono-num text-[10px] uppercase font-semibold mr-2">
@@ -1204,6 +1281,101 @@ export default function SingleAuditView({
                   )}
                 </div>
               )}
+
+              {/* Interactive 5-Min Pre-Token Flat Inspection Checklist + WhatsApp Verification Copy */}
+              {(() => {
+                const visitItems = [
+                  {
+                    id: "mold-walls",
+                    label: "Check wardrobe backs, bathroom false ceilings, window sills & exterior walls for dampness/fresh paint cover-ups",
+                  },
+                  {
+                    id: "pests-drains",
+                    label: "Inspect under kitchen sink, behind fridge & bathroom traps for cockroach/termite signs or foul drain odor",
+                  },
+                  {
+                    id: "water-supply",
+                    label: "Test shower/flush water pressure & confirm municipal (BMC/BBMP) vs. tanker water hours and monthly surcharge",
+                  },
+                  {
+                    id: "deposit-terms",
+                    label: "Get exact maintenance inclusion, painting deduction cap & notice-period terms on WhatsApp before paying token",
+                  },
+                  ...(report.telemetry.floodRisk !== "Low"
+                    ? [
+                        {
+                          id: "flood-drain",
+                          label: `Check stilt/ground parking watermarks & street storm drains (${report.telemetry.floodRisk} terrain flood risk)`,
+                        },
+                      ]
+                    : []),
+                ];
+                const checkedCount = visitItems.filter((item) => checkedVisitIds[item.id]).length;
+                const whatsappMsg = [
+                  `Hi, I am interested in the ${report.bhkLabel} at ${report.propertyTitle} (${report.locality}). Before paying any token advance, please confirm in writing:`,
+                  `1. Exact monthly rent & whether society maintenance is included.`,
+                  `2. Any history of monsoon wall seepage/leakage or pest issues.`,
+                  `3. Municipal water supply timing & whether summer tanker charges apply.`,
+                  `4. Security deposit refund timeline & painting/wear-and-tear terms (no blanket 1-month deduction).`,
+                ].join("\n");
+
+                return (
+                  <div className="mt-4 p-4 rounded-lg border border-slate-200 bg-white space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="font-mono-num text-[10px] font-semibold text-slate-600 uppercase">
+                          PRE-TOKEN 5-MIN PHYSICAL / VIDEO-TOUR CHECKLIST ({checkedCount}/{visitItems.length} VERIFIED)
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          Protect your security deposit — verify hidden mold, pests &amp; water terms before transferring token money.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(whatsappMsg);
+                            setCopiedWhatsApp(true);
+                            window.setTimeout(() => setCopiedWhatsApp(false), 2500);
+                          } catch {
+                            // Ignore clipboard fallback
+                          }
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        {copiedWhatsApp ? <Check className="w-3.5 h-3.5" /> : <MessageSquare className="w-3.5 h-3.5" />}
+                        <span>{copiedWhatsApp ? "Copied for WhatsApp!" : "Copy Owner Check (WhatsApp)"}</span>
+                        {!copiedWhatsApp && <Copy className="w-3 h-3 opacity-80" />}
+                      </button>
+                    </div>
+                    <div className="space-y-1.5">
+                      {visitItems.map((item) => {
+                        const checked = Boolean(checkedVisitIds[item.id]);
+                        return (
+                          <label
+                            key={item.id}
+                            className={`flex items-start gap-2.5 p-2 rounded border text-xs cursor-pointer transition-colors ${
+                              checked
+                                ? "bg-emerald-50/70 border-emerald-200 text-emerald-950"
+                                : "bg-slate-50/60 border-slate-200 text-slate-700 hover:bg-slate-100/70"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) =>
+                                setCheckedVisitIds((prev) => ({ ...prev, [item.id]: e.target.checked }))
+                              }
+                              className="mt-0.5 rounded border-slate-300 text-emerald-600"
+                            />
+                            <span className={checked ? "line-through opacity-80" : ""}>{item.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Official State RERA Registry Links */}
               <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
@@ -1278,6 +1450,7 @@ export default function SingleAuditView({
             cityCenter={CITY_MAP_CENTERS[city]}
             showFloodOverlay={showFloodOverlay}
             allowPinClick={refinePinMode}
+            activePoiFilter={openPoiGroup}
             onRelocatePin={async (lat, lng) => {
               setRefinePinMode(false);
               await onRunAudit({
